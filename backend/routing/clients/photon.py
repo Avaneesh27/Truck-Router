@@ -22,7 +22,7 @@ class PhotonGeocodingClient:
         try:
             resp = httpx.get(
                 self.base_url,
-                params={"q": cleaned, "limit": limit},
+                params={"q": cleaned, "limit": limit, "lang": "en"},
                 headers={"User-Agent": USER_AGENT},
                 timeout=8.0,
             )
