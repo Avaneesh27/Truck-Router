@@ -1,7 +1,6 @@
 """Trip planning orchestration service supporting any past, forecast, or climatology date."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
@@ -270,18 +269,27 @@ def build_trip_plan(
 
     clim_maps_by_year: dict[int, dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]]] = {}
     if clim_years:
-        def _fetch_year(item: tuple[int, set[date]]) -> tuple[int, dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]]]:
-            y, dates = item
+        # Deduplicate climatology (>16d) to a 1.0 deg grid so each year is 1 lightweight batch
+        clim_coords_map: dict[tuple[float, float], tuple[float, float]] = {}
+        for lat, lon in unique_coords:
+            ckey = (float(round(lat)), float(round(lon)))
+            clim_coords_map.setdefault(ckey, (lat, lon))
+        clim_coords = list(clim_coords_map.values())
+
+        for y, dates in sorted(clim_years.items()):
             y_list = w_client.get_archive_forecasts(
-                unique_coords,
+                clim_coords,
                 start_date=min(dates),
                 end_date=max(dates),
             )
-            return y, _index_series_map(unique_coords, y_list)
-
-        with ThreadPoolExecutor(max_workers=min(2, len(clim_years))) as pool:
-            for y, y_map in pool.map(_fetch_year, sorted(clim_years.items())):
-                clim_maps_by_year[y] = y_map
+            by_clim_key = {
+                (float(round(lat)), float(round(lon))): {pt.time_utc: pt for pt in fc.hourly}
+                for (lat, lon), fc in zip(clim_coords, y_list)
+            }
+            clim_maps_by_year[y] = {
+                weather_coord_key(lat, lon): by_clim_key[(float(round(lat)), float(round(lon)))]
+                for lat, lon in unique_coords
+            }
 
     if on_progress:
         on_progress("risk")
