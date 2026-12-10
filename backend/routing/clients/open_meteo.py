@@ -14,8 +14,13 @@ from .base import ExternalAPIError, HourlyWeatherPoint, WeatherForecastSeries
 CACHE_TTL_SECONDS = 30 * 60
 ARCHIVE_CACHE_TTL_SECONDS = 24 * 60 * 60
 ARCHIVE_BASE_URL = "https://archive-api.open-meteo.com/v1/archive"
-BATCH_SIZE = 50
+BATCH_SIZE = 100
 USER_AGENT = "WeatherAwareTruckRouter/1.0"
+
+
+def weather_coord_key(lat: float, lon: float) -> tuple[float, float]:
+    """Snap coordinates to a ~0.2 deg (~14 mi) grid matching ERA5/forecast resolution."""
+    return (round(lat * 5.0) / 5.0, round(lon * 5.0) / 5.0)
 
 
 def _parse_utc_hour(ts: str) -> datetime:
@@ -43,7 +48,7 @@ class OpenMeteoClient:
         params: dict[str, Any],
         url: str | None = None,
     ) -> Any:
-        delays = (0.5, 1.5, 3.0)
+        delays = (1.0, 2.5, 5.0)
         last_exc: Exception | None = None
         target_url = url or self.base_url
         for attempt in range(len(delays) + 1):
@@ -146,7 +151,8 @@ class OpenMeteoClient:
         uncached_indices: list[int] = []
 
         for idx, (lat, lon) in enumerate(coords):
-            key = f"om:fc:{forecast_days}:{past_days}:{lat:.1f}:{lon:.1f}"
+            klat, klon = weather_coord_key(lat, lon)
+            key = f"om:fc:{forecast_days}:{past_days}:{klat:.1f}:{klon:.1f}"
             cached = cache.get(key)
             if cached is not None:
                 results[idx] = cached
@@ -182,7 +188,7 @@ class OpenMeteoClient:
                         lat, lon = coords[idx]
                         series = self._parse_series(lat, lon, item)
                         results[idx] = series
-                        key = f"om:fc:{forecast_days}:{past_days}:{lat:.1f}:{lon:.1f}"
+                        key = f"om:fc:{forecast_days}:{past_days}:{weather_coord_key(lat, lon)[0]:.1f}:{weather_coord_key(lat, lon)[1]:.1f}"
                         cache.set(key, series, CACHE_TTL_SECONDS)
 
         return [results[i] for i in range(len(coords))]
@@ -202,7 +208,8 @@ class OpenMeteoClient:
         uncached_indices: list[int] = []
 
         for idx, (lat, lon) in enumerate(coords):
-            key = f"om:arch:{s_str}:{e_str}:{lat:.1f}:{lon:.1f}"
+            klat, klon = weather_coord_key(lat, lon)
+            key = f"om:arch:{s_str}:{e_str}:{klat:.1f}:{klon:.1f}"
             cached = cache.get(key)
             if cached is not None:
                 results[idx] = cached
@@ -240,7 +247,8 @@ class OpenMeteoClient:
                         lat, lon = coords[idx]
                         series = self._parse_series(lat, lon, item)
                         results[idx] = series
-                        key = f"om:arch:{s_str}:{e_str}:{lat:.1f}:{lon:.1f}"
+                        klat, klon = weather_coord_key(lat, lon)
+                        key = f"om:arch:{s_str}:{e_str}:{klat:.1f}:{klon:.1f}"
                         cache.set(key, series, ARCHIVE_CACHE_TTL_SECONDS)
 
         return [results[i] for i in range(len(coords))]

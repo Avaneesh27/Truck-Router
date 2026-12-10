@@ -16,6 +16,7 @@ from routing.clients import (
     WeatherClient,
     WeatherForecastSeries,
 )
+from routing.clients.open_meteo import weather_coord_key
 from routing.risk import (
     RiskLevel,
     RouteMetricsInput,
@@ -143,7 +144,7 @@ def _index_series_map(
     series_list: list[WeatherForecastSeries],
 ) -> dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]]:
     return {
-        (round(lat, 1), round(lon, 1)): {pt.time_utc: pt for pt in fc.hourly}
+        weather_coord_key(lat, lon): {pt.time_utc: pt for pt in fc.hourly}
         for (lat, lon), fc in zip(coords, series_list)
     }
 
@@ -212,13 +213,13 @@ def build_trip_plan(
         cps = build_route_checkpoints(route, req.interval_miles, departure_utc)
         route_checkpoints[route.route_id] = cps
         for cp in cps:
-            key = (round(cp.lat, 1), round(cp.lon, 1))
+            key = weather_coord_key(cp.lat, cp.lon)
             all_coords_rounded.setdefault(key, (cp.lat, cp.lon))
             needed_hours.add(cp.eta_utc.replace(minute=0, second=0, microsecond=0))
 
     heatmap_points = sample_corridor_points(raw_routes)
     for lat, lon in heatmap_points:
-        key = (round(lat, 1), round(lon, 1))
+        key = weather_coord_key(lat, lon)
         all_coords_rounded.setdefault(key, (lat, lon))
 
     base_hm_hour = departure_utc.replace(minute=0, second=0, microsecond=0)
@@ -278,7 +279,7 @@ def build_trip_plan(
             )
             return y, _index_series_map(unique_coords, y_list)
 
-        with ThreadPoolExecutor(max_workers=min(5, len(clim_years))) as pool:
+        with ThreadPoolExecutor(max_workers=min(2, len(clim_years))) as pool:
             for y, y_map in pool.map(_fetch_year, sorted(clim_years.items())):
                 clim_maps_by_year[y] = y_map
 
@@ -386,7 +387,7 @@ def build_trip_plan(
         cp_levels: list[tuple[float, RiskLevel]] = []
 
         for cp in cps:
-            coord_key = (round(cp.lat, 1), round(cp.lon, 1))
+            coord_key = weather_coord_key(cp.lat, cp.lon)
             ev = evaluate_at(coord_key, cp.eta_utc)
             record_source(ev.source_label)
             cp_levels.append((cp.mile_marker, ev.level))

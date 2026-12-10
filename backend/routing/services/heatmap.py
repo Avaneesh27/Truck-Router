@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from routing.clients.base import RawRoute
+from routing.clients.open_meteo import weather_coord_key
 from routing.risk import RiskLevel
 from routing.services.weather_sources import classify_eta_source
 
@@ -75,7 +76,7 @@ def build_heatmap_geojson(
 
     features: list[dict[str, Any]] = []
     for lat, lon in points:
-        coord_key = (round(lat, 1), round(lon, 1))
+        coord_key = weather_coord_key(lat, lon)
         props: dict[str, int] = {}
         for h in range(49):
             target_hour = base_hour + timedelta(hours=h)
