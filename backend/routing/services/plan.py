@@ -1,6 +1,7 @@
 """Trip planning orchestration service supporting any past, forecast, or climatology date."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
@@ -173,33 +174,25 @@ def build_trip_plan(
     if on_progress:
         on_progress("routes")
 
-    origin_tz_name, _ = w_client.get_timezone(req.origin_lat, req.origin_lon)
-    origin_tz = ZoneInfo(origin_tz_name)
-    if naive_dep.tzinfo is None:
-        departure_local_dt = naive_dep.replace(tzinfo=origin_tz)
-    else:
-        departure_local_dt = naive_dep.astimezone(origin_tz)
-    departure_utc = departure_local_dt.astimezone(timezone.utc)
-
-    gross_weight_lb = req.load_lb + TRACTOR_TARE_WEIGHT_LB
-    try:
-        raw_routes, routing_notice = r_client.get_routes(
+    # Fetch origin timezone in parallel with route geometry
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        tz_future = pool.submit(w_client.get_timezone, req.origin_lat, req.origin_lon)
+        route_future = pool.submit(
+            r_client.get_routes,
             origin=(req.origin_lat, req.origin_lon),
             destination=(req.destination_lat, req.destination_lon),
-            gross_weight_lb=gross_weight_lb,
-            departure_utc=departure_utc,
+            gross_weight_lb=req.load_lb + TRACTOR_TARE_WEIGHT_LB,
+            departure_utc=current_utc,
         )
-    except ExternalAPIError:
-        # If a routing provider rejects a past departure time, retry with current time for geometry
-        if departure_utc < current_utc:
-            raw_routes, routing_notice = r_client.get_routes(
-                origin=(req.origin_lat, req.origin_lon),
-                destination=(req.destination_lat, req.destination_lon),
-                gross_weight_lb=gross_weight_lb,
-                departure_utc=current_utc,
-            )
+        origin_tz_name, _ = tz_future.result()
+        origin_tz = ZoneInfo(origin_tz_name)
+        if naive_dep.tzinfo is None:
+            departure_local_dt = naive_dep.replace(tzinfo=origin_tz)
         else:
-            raise
+            departure_local_dt = naive_dep.astimezone(origin_tz)
+        departure_utc = departure_local_dt.astimezone(timezone.utc)
+        gross_weight_lb = req.load_lb + TRACTOR_TARE_WEIGHT_LB
+        raw_routes, routing_notice = route_future.result()
 
     if on_progress:
         on_progress("weather")
@@ -251,9 +244,19 @@ def build_trip_plan(
 
     forecast_map: dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]] = {}
     if need_forecast:
+        max_fc_hour = max(
+            (
+                hr
+                for hr in needed_hours
+                if classify_eta_source(hr, current_utc).kind in ("forecast", "forecast_past")
+            ),
+            default=current_utc,
+        )
+        needed_days = max(2, (max_fc_hour.date() - current_utc.date()).days + 2)
+        fc_days = min(16, needed_days)
         fc_list = w_client.get_hourly_forecasts(
             unique_coords,
-            forecast_days=16,
+            forecast_days=fc_days,
             past_days=7 if need_past_days else 0,
         )
         forecast_map = _index_series_map(unique_coords, fc_list)

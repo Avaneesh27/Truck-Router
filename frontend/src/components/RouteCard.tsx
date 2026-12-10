@@ -1,4 +1,4 @@
-import { Award } from "lucide-react";
+import { Award, Truck } from "lucide-react";
 import { RISK_HEX, RISK_META, type RouteOption } from "../types";
 import {
   computeRiskShares,
@@ -9,6 +9,8 @@ import {
 
 interface RouteCardProps {
   route: RouteOption;
+  originShort: string;
+  destinationShort: string;
   departureUtc: string;
   originTimeZone: string;
   isRecommended: boolean;
@@ -24,8 +26,19 @@ function formatDuration(seconds: number): string {
   return `${hrs}h ${String(mins).padStart(2, "0")}m`;
 }
 
+function formatClock(dateObj: Date, timeZone: string): string {
+  return dateObj.toLocaleTimeString("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
 export function RouteCard({
   route,
+  originShort,
+  destinationShort,
   departureUtc,
   originTimeZone,
   isRecommended,
@@ -35,6 +48,10 @@ export function RouteCard({
   onSelect,
 }: RouteCardProps) {
   const shares = computeRiskShares(route.checkpoints);
+  const depDate = new Date(departureUtc);
+  const arrDate = new Date(depDate.getTime() + route.duration_seconds * 1000);
+  const depClock = formatClock(depDate, originTimeZone);
+  const arrClock = formatClock(arrDate, originTimeZone);
   const arrivalStr = formatArrivalShort(
     departureUtc,
     route.duration_seconds,
@@ -58,39 +75,53 @@ export function RouteCard({
       onClick={onSelect}
       className={`route-card ${isSelected ? "selected" : ""}`}
     >
-      <div className="route-card-top">
-        <div className="route-duration-group">
+      <div className="rc-top-row">
+        <span className="rc-clock">{depClock}</span>
+        <div className="rc-center-meta">
           <span className="route-duration">{formatDuration(route.duration_seconds)}</span>
-          <span className="route-subline">
-            {formatDistance(route.distance_miles, distanceUnit)} · {arrivalStr}
-          </span>
+          {isRecommended && (
+            <span className="rec-badge">
+              <Award size={11} />
+              Recommended
+            </span>
+          )}
         </div>
-        {isRecommended && (
-          <span className="rec-badge">
-            <Award size={12} />
-            Recommended
-          </span>
-        )}
+        <span className="rc-clock">{arrClock}</span>
       </div>
 
-      <div className="route-name-line">{route.name}</div>
+      <div className="rc-timeline-row">
+        <span className="rc-dot origin" />
+        <div className="rc-track-wrap">
+          <div className="risk-bar" role="img" aria-label="Route risk distribution">
+            {shares.map((seg) => (
+              <div
+                key={seg.level}
+                className="risk-bar-seg"
+                style={{
+                  width: `${seg.percent}%`,
+                  backgroundColor: RISK_HEX[seg.level],
+                }}
+                title={`${RISK_META[seg.level].label}: ${formatDistance(seg.miles, distanceUnit)}`}
+              />
+            ))}
+          </div>
+          <span className="rc-distance-pill">
+            <Truck size={11} />
+            {formatDistance(route.distance_miles, distanceUnit)}
+          </span>
+        </div>
+        <span className="rc-dot dest" />
+      </div>
 
-      <div className="risk-bar" role="img" aria-label="Route risk distribution">
-        {shares.map((seg) => (
-          <div
-            key={seg.level}
-            className="risk-bar-seg"
-            style={{
-              width: `${seg.percent}%`,
-              backgroundColor: RISK_HEX[seg.level],
-            }}
-            title={`${RISK_META[seg.level].label}: ${formatDistance(seg.miles, distanceUnit)}`}
-          />
-        ))}
+      <div className="rc-bottom-row">
+        <span className="rc-place">{originShort}</span>
+        <span className="rc-arrival">{arrivalStr}</span>
+        <span className="rc-place right">{destinationShort}</span>
       </div>
 
       {isSelected && (
         <div className="route-details">
+          <div className="route-name-line">{route.name}</div>
           {isRecommended && <p className="rec-short-reason">{shortReason}</p>}
           <div className="risk-miles-row">
             {nonZeroChips.map((chip) => (

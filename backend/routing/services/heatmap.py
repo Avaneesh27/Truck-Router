@@ -12,8 +12,8 @@ from routing.services.weather_sources import classify_eta_source
 
 METERS_PER_MILE = 1609.344
 MAX_HEATMAP_POINTS = 300
-CORRIDOR_OFFSET_MILES = 25.0
-SAMPLE_STEP_MILES = 35.0
+CORRIDOR_OFFSET_MILES = 22.0
+SAMPLE_STEP_MILES = 18.0
 
 
 def sample_corridor_points(routes: list[RawRoute]) -> list[tuple[float, float]]:
@@ -46,10 +46,11 @@ def sample_corridor_points(routes: list[RawRoute]) -> list[tuple[float, float]]:
         last = route.spans[-1]
         raw_points.append((last.end_lat, last.end_lon))
 
+    # Spatial deduplication (~0.11 deg ~ 7.5 miles) for smooth continuous corridor coverage
     deduped: list[tuple[float, float]] = []
     seen_cells: set[tuple[int, int]] = set()
     for lat, lon in raw_points:
-        cell = (round(lat * 6.5), round(lon * 6.5))
+        cell = (round(lat * 9.0), round(lon * 9.0))
         if cell not in seen_cells:
             seen_cells.add(cell)
             deduped.append((round(lat, 4), round(lon, 4)))

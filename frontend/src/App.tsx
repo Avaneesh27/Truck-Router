@@ -11,6 +11,7 @@ import {
   Truck,
 } from "lucide-react";
 import { fetchPlaceSuggestions, planTrip, type PlanProgressStep } from "./api";
+import { DateTimePicker } from "./components/DateTimePicker";
 import { PlaceInput } from "./components/PlaceInput";
 import { RouteCard } from "./components/RouteCard";
 import { RouteMap } from "./components/RouteMap";
@@ -318,13 +319,10 @@ export function App() {
                   <label htmlFor="departure-input" className="meta-label">
                     Departure
                   </label>
-                  <input
+                  <DateTimePicker
                     id="departure-input"
-                    type="datetime-local"
-                    className="text-input compact-input"
                     value={departureTime}
-                    onChange={(e) => setDepartureTime(e.target.value)}
-                    required
+                    onChange={setDepartureTime}
                   />
                 </div>
 
@@ -537,6 +535,8 @@ export function App() {
                     <RouteCard
                       key={route.route_id}
                       route={route}
+                      originShort={shortPlace(plan.origin.label)}
+                      destinationShort={shortPlace(plan.destination.label)}
                       departureUtc={plan.departure_utc}
                       originTimeZone={plan.origin.timezone}
                       isRecommended={

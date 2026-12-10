@@ -19,8 +19,8 @@ USER_AGENT = "WeatherAwareTruckRouter/1.0"
 
 
 def weather_coord_key(lat: float, lon: float) -> tuple[float, float]:
-    """Snap coordinates to a ~0.2 deg (~14 mi) grid matching ERA5/forecast resolution."""
-    return (round(lat * 5.0) / 5.0, round(lon * 5.0) / 5.0)
+    """Snap coordinates to a ~0.25 deg (~17 mi) grid matching forecast/ERA5 resolution."""
+    return (round(lat * 4.0) / 4.0, round(lon * 4.0) / 4.0)
 
 
 def _parse_utc_hour(ts: str) -> datetime:
