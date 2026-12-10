@@ -1,122 +1,256 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, Info, Loader2, Navigation, Truck } from "lucide-react";
+import { planTrip } from "./api";
+import { PlaceInput } from "./components/PlaceInput";
+import { RouteCard } from "./components/RouteCard";
+import { RouteMap } from "./components/RouteMap";
+import type { PlaceSuggestion, TripPlanResponse } from "./types";
 
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function defaultDepartureLocal(): string {
+  const now = new Date();
+  now.setMinutes(0, 0, 0);
+  now.setHours(now.getHours() + 1);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(
+    now.getHours()
+  )}:00`;
 }
 
-export default App
+export function App() {
+  const [origin, setOrigin] = useState<PlaceSuggestion | null>(null);
+  const [destination, setDestination] = useState<PlaceSuggestion | null>(null);
+  const [departureTime, setDepartureTime] = useState<string>(defaultDepartureLocal);
+  const [loadLb, setLoadLb] = useState<number>(25000);
+  const [intervalMiles, setIntervalMiles] = useState<10 | 25 | 50>(25);
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [plan, setPlan] = useState<TripPlanResponse | null>(null);
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
+  const [heatmapHour, setHeatmapHour] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const id = window.setInterval(() => {
+      setHeatmapHour((prev) => (prev >= 48 ? 0 : prev + 1));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [isPlaying]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!origin || !destination) {
+      setError("Please select both an origin and a destination from the suggestions.");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setIsPlaying(false);
+    try {
+      const result = await planTrip({
+        origin: { lat: origin.lat, lon: origin.lon, label: origin.label },
+        destination: {
+          lat: destination.lat,
+          lon: destination.lon,
+          label: destination.label,
+        },
+        departure_time: departureTime,
+        load_lb: loadLb,
+        interval_miles: intervalMiles,
+      });
+      setPlan(result);
+      setSelectedRouteId(result.recommendation.recommended_route_id);
+      setHeatmapHour(0);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <header className="app-header">
+          <div className="brand">
+            <Truck size={22} />
+            <div>
+              <h1>Weather-Aware Truck Router</h1>
+              <p>Safest route by arrival weather, load &amp; travel time</p>
+            </div>
+          </div>
+        </header>
+
+        <form className="trip-form" onSubmit={handleSubmit}>
+          <PlaceInput
+            id="origin-input"
+            label="Origin"
+            placeholder="e.g. Chicago, IL"
+            value={origin}
+            onChange={setOrigin}
+          />
+          <PlaceInput
+            id="destination-input"
+            label="Destination"
+            placeholder="e.g. Denver, CO"
+            value={destination}
+            onChange={setDestination}
+          />
+
+          <div className="field-row">
+            <div className="field-group">
+              <label htmlFor="departure-input" className="field-label">
+                Departure (Origin Local Time)
+              </label>
+              <input
+                id="departure-input"
+                type="datetime-local"
+                className="text-input"
+                value={departureTime}
+                onChange={(e) => setDepartureTime(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label">Checkpoint Interval</label>
+              <div className="segmented">
+                {([10, 25, 50] as const).map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`seg-btn ${intervalMiles === val ? "active" : ""}`}
+                    onClick={() => setIntervalMiles(val)}
+                  >
+                    {val} mi
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="field-group">
+            <div className="label-split">
+              <label htmlFor="load-input" className="field-label">
+                Cargo Load Weight (lb)
+              </label>
+              <span className="gross-hint">
+                Gross: {(loadLb + 35000).toLocaleString()} lb
+              </span>
+            </div>
+            <div className="load-controls">
+              <input
+                type="range"
+                min={0}
+                max={80000}
+                step={1000}
+                value={loadLb}
+                onChange={(e) => setLoadLb(Number(e.target.value))}
+                aria-label="Cargo load weight slider"
+                className="load-slider"
+              />
+              <input
+                id="load-input"
+                type="number"
+                min={0}
+                max={80000}
+                step={500}
+                value={loadLb}
+                onChange={(e) =>
+                  setLoadLb(Math.max(0, Math.min(80000, Number(e.target.value) || 0)))
+                }
+                className="text-input load-number"
+              />
+            </div>
+          </div>
+
+          <button type="submit" className="submit-btn" disabled={loading}>
+            {loading ? (
+              <>
+                <Loader2 size={17} className="spin" />
+                Evaluating Routes &amp; Weather...
+              </>
+            ) : (
+              <>
+                <Navigation size={17} />
+                Find Safest Route
+              </>
+            )}
+          </button>
+        </form>
+
+        {error && (
+          <div className="banner error" role="alert">
+            <AlertTriangle size={18} />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {!plan && !loading && !error && (
+          <div className="empty-state">
+            <p>
+              Enter an origin, destination, departure time, and cargo weight to compare up
+              to three routes with checkpoint weather risk and a 48-hour corridor heatmap.
+            </p>
+          </div>
+        )}
+
+        {plan && (
+          <section className="results-section" aria-label="Route comparison">
+            <div
+              className={`banner ${
+                plan.recommendation.all_routes_unsafe ? "danger" : "success"
+              }`}
+            >
+              {plan.recommendation.all_routes_unsafe ? (
+                <AlertTriangle size={18} />
+              ) : (
+                <CheckCircle2 size={18} />
+              )}
+              <span>{plan.recommendation.reason}</span>
+            </div>
+
+            {plan.routing_notice && (
+              <div className="banner info">
+                <Info size={18} />
+                <span>{plan.routing_notice}</span>
+              </div>
+            )}
+
+            <div className="route-cards-list">
+              {plan.routes.map((route, idx) => (
+                <RouteCard
+                  key={route.route_id}
+                  route={route}
+                  rank={idx + 1}
+                  isRecommended={
+                    route.route_id === plan.recommendation.recommended_route_id
+                  }
+                  isSelected={route.route_id === selectedRouteId}
+                  onSelect={() => setSelectedRouteId(route.route_id)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+      </aside>
+
+      <main className="map-pane">
+        <RouteMap
+          plan={plan}
+          selectedRouteId={selectedRouteId}
+          heatmapHour={heatmapHour}
+          isPlaying={isPlaying}
+          onHourChange={(h) => {
+            setIsPlaying(false);
+            setHeatmapHour(h);
+          }}
+          onTogglePlay={() => setIsPlaying((p) => !p)}
+        />
+      </main>
+    </div>
+  );
+}
+
+export default App;
