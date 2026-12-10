@@ -16,8 +16,9 @@ import type { PlaceSuggestion, TripPlanResponse } from "./types";
 import {
   INTERVAL_OPTIONS,
   MAX_LOAD_LB,
-  kgToLb,
+  kgToLbExact,
   lbToKg,
+  lbToKgExact,
   type DistanceUnit,
   type LoadUnit,
 } from "./units";
@@ -44,7 +45,7 @@ export function App() {
   const [departureTime, setDepartureTime] = useState<string>(defaultDepartureLocal);
 
   const [loadUnit, setLoadUnit] = useState<LoadUnit>("lb");
-  const [loadValue, setLoadValue] = useState<number>(25000);
+  const [loadLb, setLoadLb] = useState<number>(25000);
   const [distanceUnit, setDistanceUnit] = useState<DistanceUnit>("mi");
   const [intervalMiles, setIntervalMiles] = useState<10 | 25 | 50>(25);
 
@@ -70,12 +71,21 @@ export function App() {
   }, [isPlaying]);
 
   const maxLoadInUnit = loadUnit === "lb" ? MAX_LOAD_LB : lbToKg(MAX_LOAD_LB);
-  const loadInLb = loadUnit === "lb" ? loadValue : kgToLb(loadValue);
+  const displayLoadValue =
+    loadUnit === "lb" ? Math.round(loadLb) : Math.round(lbToKgExact(loadLb));
+  const grossDisplay =
+    loadUnit === "lb"
+      ? `${Math.round(loadLb + 35000).toLocaleString()} lb`
+      : `${lbToKg(loadLb + 35000).toLocaleString()} kg`;
 
   const handleLoadUnitToggle = (nextUnit: LoadUnit) => {
     if (nextUnit === loadUnit) return;
-    setLoadValue((prev) => (nextUnit === "kg" ? lbToKg(prev) : kgToLb(prev)));
     setLoadUnit(nextUnit);
+  };
+
+  const handleLoadInputChange = (rawDisplayVal: number) => {
+    const clampedDisplay = Math.max(0, Math.min(maxLoadInUnit, rawDisplayVal || 0));
+    setLoadLb(loadUnit === "lb" ? clampedDisplay : kgToLbExact(clampedDisplay));
   };
 
   const handleSwapPlaces = () => {
@@ -125,7 +135,7 @@ export function App() {
           label: resolvedDestination.label,
         },
         departure_time: departureTime,
-        load_lb: Math.max(0, Math.min(MAX_LOAD_LB, loadInLb)),
+        load_lb: Math.max(0, Math.min(MAX_LOAD_LB, loadLb)),
         interval_miles: intervalMiles,
       });
       setPlan(result);
@@ -192,7 +202,7 @@ export function App() {
                 <Truck size={16} className="brand-icon" />
                 <span className="collapsed-text">
                   {shortPlace(plan.origin.label)} → {shortPlace(plan.destination.label)} ·{" "}
-                  {loadValue.toLocaleString()} {loadUnit} · {activeIntervalLabel}
+                  {displayLoadValue.toLocaleString()} {loadUnit} · {activeIntervalLabel}
                 </span>
               </div>
               <button
@@ -261,43 +271,52 @@ export function App() {
                   />
                 </div>
 
-                <div className="meta-cell">
-                  <div className="meta-label-row">
-                    <label htmlFor="load-input" className="meta-label">
-                      Load
-                    </label>
-                    <div className="unit-toggle" role="group" aria-label="Load weight unit">
-                      <button
-                        type="button"
-                        className={`unit-btn ${loadUnit === "lb" ? "active" : ""}`}
-                        onClick={() => handleLoadUnitToggle("lb")}
-                      >
-                        lb
-                      </button>
-                      <button
-                        type="button"
-                        className={`unit-btn ${loadUnit === "kg" ? "active" : ""}`}
-                        onClick={() => handleLoadUnitToggle("kg")}
-                      >
-                        kg
-                      </button>
-                    </div>
+              <div className="load-slider-row">
+                <div className="meta-label-row">
+                  <label htmlFor="load-input" className="meta-label">
+                    Cargo Load ({loadUnit})
+                  </label>
+                  <span className="gross-hint">Gross: {grossDisplay}</span>
+                  <div className="unit-toggle" role="group" aria-label="Load weight unit">
+                    <button
+                      type="button"
+                      className={`unit-btn ${loadUnit === "lb" ? "active" : ""}`}
+                      onClick={() => handleLoadUnitToggle("lb")}
+                    >
+                      lb
+                    </button>
+                    <button
+                      type="button"
+                      className={`unit-btn ${loadUnit === "kg" ? "active" : ""}`}
+                      onClick={() => handleLoadUnitToggle("kg")}
+                    >
+                      kg
+                    </button>
                   </div>
+                </div>
+                <div className="load-controls">
+                  <input
+                    type="range"
+                    min={0}
+                    max={maxLoadInUnit}
+                    step={loadUnit === "lb" ? 1000 : 500}
+                    value={displayLoadValue}
+                    onChange={(e) => handleLoadInputChange(Number(e.target.value))}
+                    aria-label="Cargo load weight slider"
+                    className="load-slider"
+                  />
                   <input
                     id="load-input"
                     type="number"
                     min={0}
                     max={maxLoadInUnit}
                     step={loadUnit === "lb" ? 500 : 250}
-                    value={loadValue}
-                    onChange={(e) =>
-                      setLoadValue(
-                        Math.max(0, Math.min(maxLoadInUnit, Number(e.target.value) || 0))
-                      )
-                    }
-                    className="text-input compact-input"
+                    value={displayLoadValue}
+                    onChange={(e) => handleLoadInputChange(Number(e.target.value))}
+                    className="text-input compact-input load-number"
                   />
                 </div>
+              </div>
 
                 <div className="meta-cell">
                   <div className="meta-label-row">

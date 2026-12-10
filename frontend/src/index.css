@@ -288,11 +288,41 @@ body,
   color: #64748b;
 }
 
-/* Compact metadata row: Departure | Load | Interval */
+/* Compact metadata row: Departure | Interval */
 .compact-meta-row {
   display: grid;
-  grid-template-columns: 1.35fr 0.9fr 0.95fr;
+  grid-template-columns: 1.35fr 1fr;
   gap: 8px;
+}
+
+.load-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gross-hint {
+  font-size: 0.7rem;
+  color: #64748b;
+  margin-left: auto;
+  margin-right: 4px;
+}
+
+.load-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.load-slider {
+  flex: 1;
+  accent-color: #2563eb;
+  margin: 0;
+}
+
+.load-number {
+  width: 82px;
+  text-align: right;
 }
 
 .meta-cell {
@@ -866,11 +896,7 @@ body,
   }
 
   .compact-meta-row {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .compact-meta-row .meta-cell:first-child {
-    grid-column: 1 / -1;
+    grid-template-columns: 1.2fr 1fr;
   }
 
   .top-right-bar {

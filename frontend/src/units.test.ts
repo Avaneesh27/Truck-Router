@@ -64,3 +64,14 @@ test("formatArrivalShort formats in origin timezone", () => {
   );
   assert.match(formatted, /^Fri, 11 Dec, 6:38 AM$/);
 });
+
+import { kgToLbExact, lbToKgExact } from "./units.ts";
+
+test("toggling back and forth at 30,000 and 40,000 lb with exact state never crosses rules", () => {
+  for (const boundaryLb of [30_000, 40_000]) {
+    const kgExact = lbToKgExact(boundaryLb);
+    const backToLb = kgToLbExact(kgExact);
+    assert.equal(backToLb, boundaryLb);
+    assert.ok(backToLb <= boundaryLb);
+  }
+});

@@ -6,6 +6,14 @@ export const KM_PER_MILE = 1.609344;
 export const MM_PER_INCH = 25.4;
 export const MAX_LOAD_LB = 80_000;
 
+export function lbToKgExact(lb: number): number {
+  return lb * KG_PER_LB;
+}
+
+export function kgToLbExact(kg: number): number {
+  return kg / KG_PER_LB;
+}
+
 export function lbToKg(lb: number): number {
   return Math.round(lb * KG_PER_LB);
 }
