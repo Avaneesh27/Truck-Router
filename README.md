@@ -25,8 +25,12 @@ A React + TypeScript + MapLibre GL and Django + DRF web application that helps a
 ## Limitations
 
 - **Routing & Geocoding Provider**: Configured with a free keyless fallback (`OsrmRoutingClient` + `PhotonGeocodingClient`) behind the `RoutingClient` / `GeocodingClient` interfaces in `backend/routing/clients/base.py`. OSRM's public driving profile does not enforce truck-specific bridge/weight restrictions; a HERE Routing v8 client can be swapped in behind `RoutingClient` if a `HERE_API_KEY` is provided.
-- **Weather Forecast Horizon**: Uses Open-Meteo's 7-day hourly forecast (`forecast_days=7`). Trips whose checkpoints extend beyond the forecast window are rejected.
-- **Open-Meteo Free Tier**: Responses are cached in memory for 30 minutes and retried on rate limits (`429`/`5xx`).
+- **Weather Data Sources (Any Date)**:
+  - **Past (>6 days ago)**: Open-Meteo Historical Weather API (`archive-api.open-meteo.com/v1/archive`), cached 24 hours, labeled `"Recorded (modelled estimate)"`.
+  - **Recent past (last 6 days to now)**: Open-Meteo Forecast API with `past_days=7`, labeled `"Recorded (modelled estimate)"`.
+  - **Now to 16 days ahead**: Open-Meteo Forecast API (`forecast_days=16`), cached 30 minutes, labeled `"Forecast"`.
+  - **Beyond 16 days**: Same date and hour from the previous 5 years in the Historical Weather API, taking the median risk level and reporting how many of the 5 years had High or worse risk, labeled `"Typical conditions, not a forecast"`.
+  - Missing data is never treated as `Low`, and all requests are batched (up to 50 coords) and retried on `429`/`5xx`.
 
 ## Local Setup
 

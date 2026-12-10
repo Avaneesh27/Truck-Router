@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 
@@ -81,5 +81,13 @@ class WeatherClient(Protocol):
     def get_hourly_forecasts(
         self,
         coords: list[tuple[float, float]],
-        forecast_days: int = 7,
+        forecast_days: int = 16,
+        past_days: int = 0,
+    ) -> list[WeatherForecastSeries]: ...
+
+    def get_archive_forecasts(
+        self,
+        coords: list[tuple[float, float]],
+        start_date: date,
+        end_date: date,
     ) -> list[WeatherForecastSeries]: ...

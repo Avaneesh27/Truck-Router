@@ -1,8 +1,12 @@
 """Thin DRF API views for health, geocoding, and trip planning."""
 from __future__ import annotations
 
-from typing import Any
+import json
+import queue
+import threading
+from typing import Any, Iterator
 
+from django.http import StreamingHttpResponse
 from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -60,34 +64,42 @@ def _parse_point(data: Any, field_name: str) -> tuple[float, float, str]:
     return lat, lon, label
 
 
+def _build_plan_request(body: Any) -> TripPlanRequest:
+    if not isinstance(body, dict):
+        raise PlanValidationError("Request body must be a JSON object.")
+    o_lat, o_lon, o_label = _parse_point(body.get("origin"), "origin")
+    d_lat, d_lon, d_label = _parse_point(body.get("destination"), "destination")
+    departure_local = str(body.get("departure_time") or "").strip()
+    if not departure_local:
+        raise PlanValidationError("departure_time is required.")
+    load_lb = float(body.get("load_lb", 0))
+    interval_miles = int(body.get("interval_miles", 25))
+    return TripPlanRequest(
+        origin_lat=o_lat,
+        origin_lon=o_lon,
+        origin_label=o_label,
+        destination_lat=d_lat,
+        destination_lon=d_lon,
+        destination_label=d_label,
+        departure_local=departure_local,
+        load_lb=load_lb,
+        interval_miles=interval_miles,
+    )
+
+
 class PlanView(APIView):
     """Trip planning endpoint returning routes, checkpoints, recommendation, and 49h heatmap."""
 
-    def post(self, request: Request) -> Response:
-        body = request.data
-        if not isinstance(body, dict):
-            return Response({"error": "Request body must be a JSON object."}, status=status.HTTP_400_BAD_REQUEST)
+    def post(self, request: Request) -> Response | StreamingHttpResponse:
+        try:
+            req = _build_plan_request(request.data)
+        except (PlanValidationError, ValueError, TypeError) as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if request.query_params.get("stream") == "1":
+            return self._stream_plan(req)
 
         try:
-            o_lat, o_lon, o_label = _parse_point(body.get("origin"), "origin")
-            d_lat, d_lon, d_label = _parse_point(body.get("destination"), "destination")
-            departure_local = str(body.get("departure_time") or "").strip()
-            if not departure_local:
-                raise PlanValidationError("departure_time is required.")
-            load_lb = float(body.get("load_lb", 0))
-            interval_miles = int(body.get("interval_miles", 25))
-
-            req = TripPlanRequest(
-                origin_lat=o_lat,
-                origin_lon=o_lon,
-                origin_label=o_label,
-                destination_lat=d_lat,
-                destination_lon=d_lon,
-                destination_label=d_label,
-                departure_local=departure_local,
-                load_lb=load_lb,
-                interval_miles=interval_miles,
-            )
             result = build_trip_plan(req)
         except (PlanValidationError, ValueError, TypeError) as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -95,3 +107,31 @@ class PlanView(APIView):
             return Response({"error": exc.message}, status=exc.status_code)
 
         return Response(result, status=status.HTTP_200_OK)
+
+    def _stream_plan(self, req: TripPlanRequest) -> StreamingHttpResponse:
+        events: queue.Queue[str | None] = queue.Queue()
+
+        def worker() -> None:
+            try:
+                res = build_trip_plan(
+                    req,
+                    on_progress=lambda step: events.put(json.dumps({"step": step}) + "\n"),
+                )
+                events.put(json.dumps({"result": res}) + "\n")
+            except (PlanValidationError, ValueError, TypeError) as exc:
+                events.put(json.dumps({"error": str(exc), "status": 400}) + "\n")
+            except ExternalAPIError as exc:
+                events.put(json.dumps({"error": exc.message, "status": exc.status_code}) + "\n")
+            finally:
+                events.put(None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def generate() -> Iterator[str]:
+            while True:
+                item = events.get()
+                if item is None:
+                    break
+                yield item
+
+        return StreamingHttpResponse(generate(), content_type="application/x-ndjson")

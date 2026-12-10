@@ -21,6 +21,9 @@ export interface Checkpoint {
   risk_level: RiskLevel;
   risk_label: string;
   rule: string;
+  source_label: string;
+  high_or_worse_years?: number;
+  total_years?: number;
 }
 
 export interface RouteOption {
@@ -42,6 +45,7 @@ export interface RouteOption {
 
 export interface HeatmapFeatureCollection {
   type: "FeatureCollection";
+  hour_sources?: string[];
   features: {
     type: "Feature";
     geometry: {
@@ -70,6 +74,7 @@ export interface TripPlanResponse {
   gross_weight_lb: number;
   interval_miles: 10 | 25 | 50;
   routing_notice: string | null;
+  data_sources?: string[];
   recommendation: {
     recommended_route_id: string | null;
     all_routes_unsafe: boolean;

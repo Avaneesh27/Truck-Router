@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 import httpx
@@ -12,6 +12,8 @@ from django.core.cache import cache
 from .base import ExternalAPIError, HourlyWeatherPoint, WeatherForecastSeries
 
 CACHE_TTL_SECONDS = 30 * 60
+ARCHIVE_CACHE_TTL_SECONDS = 24 * 60 * 60
+ARCHIVE_BASE_URL = "https://archive-api.open-meteo.com/v1/archive"
 BATCH_SIZE = 50
 USER_AGENT = "WeatherAwareTruckRouter/1.0"
 
@@ -35,16 +37,22 @@ class OpenMeteoClient:
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url = (base_url or settings.OPEN_METEO_BASE_URL).rstrip("/")
 
-    def _get_with_retry(self, client: httpx.Client, params: dict[str, Any]) -> Any:
+    def _get_with_retry(
+        self,
+        client: httpx.Client,
+        params: dict[str, Any],
+        url: str | None = None,
+    ) -> Any:
         delays = (0.5, 1.5, 3.0)
         last_exc: Exception | None = None
+        target_url = url or self.base_url
         for attempt in range(len(delays) + 1):
             try:
                 resp = client.get(
-                    self.base_url,
+                    target_url,
                     params=params,
                     headers={"User-Agent": USER_AGENT},
-                    timeout=15.0,
+                    timeout=18.0,
                 )
                 if resp.status_code in (429, 502, 503, 504) and attempt < len(delays):
                     retry_after = resp.headers.get("Retry-After")
@@ -94,10 +102,42 @@ class OpenMeteoClient:
         cache.set(key, result, 24 * 60 * 60)
         return result
 
+    def _parse_series(self, lat: float, lon: float, item: dict[str, Any]) -> WeatherForecastSeries:
+        hourly_data = item.get("hourly") or {}
+        times = hourly_data.get("time") or []
+        winds = hourly_data.get("wind_speed_10m") or []
+        gusts = hourly_data.get("wind_gusts_10m") or []
+        rains = hourly_data.get("rain") or []
+        showers = hourly_data.get("showers")
+        snows = hourly_data.get("snowfall") or []
+
+        points: list[HourlyWeatherPoint] = []
+        for idx, t_str in enumerate(times):
+            w_val = _float_or_none(winds[idx] if idx < len(winds) else None)
+            g_val = _float_or_none(gusts[idx] if idx < len(gusts) else None)
+            r_val = _float_or_none(rains[idx] if idx < len(rains) else None)
+            sh_val = _float_or_none(showers[idx] if (showers is not None and idx < len(showers)) else 0.0)
+            sn_val = _float_or_none(snows[idx] if idx < len(snows) else None)
+            rain_total = (
+                (r_val + sh_val) if (r_val is not None and sh_val is not None) else None
+            )
+            points.append(
+                HourlyWeatherPoint(
+                    time_utc=_parse_utc_hour(t_str),
+                    wind_mph=w_val,
+                    gusts_mph=g_val,
+                    rain_in_hr=rain_total,
+                    snow_in_hr=sn_val,
+                )
+            )
+
+        return WeatherForecastSeries(lat=lat, lon=lon, hourly=points)
+
     def get_hourly_forecasts(
         self,
         coords: list[tuple[float, float]],
-        forecast_days: int = 7,
+        forecast_days: int = 16,
+        past_days: int = 0,
     ) -> list[WeatherForecastSeries]:
         if not coords:
             return []
@@ -106,7 +146,63 @@ class OpenMeteoClient:
         uncached_indices: list[int] = []
 
         for idx, (lat, lon) in enumerate(coords):
-            key = f"om:fc:{forecast_days}:{lat:.1f}:{lon:.1f}"
+            key = f"om:fc:{forecast_days}:{past_days}:{lat:.1f}:{lon:.1f}"
+            cached = cache.get(key)
+            if cached is not None:
+                results[idx] = cached
+            else:
+                uncached_indices.append(idx)
+
+        if uncached_indices:
+            with httpx.Client() as client:
+                for start in range(0, len(uncached_indices), BATCH_SIZE):
+                    batch_indices = uncached_indices[start : start + BATCH_SIZE]
+                    lats = ",".join(f"{coords[i][0]:.4f}" for i in batch_indices)
+                    lons = ",".join(f"{coords[i][1]:.4f}" for i in batch_indices)
+                    params: dict[str, Any] = {
+                        "latitude": lats,
+                        "longitude": lons,
+                        "hourly": "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall",
+                        "wind_speed_unit": "mph",
+                        "precipitation_unit": "inch",
+                        "timezone": "UTC",
+                        "forecast_days": forecast_days,
+                    }
+                    if past_days > 0:
+                        params["past_days"] = past_days
+                    payload = self._get_with_retry(client, params)
+                    items = payload if isinstance(payload, list) else [payload]
+                    if len(items) != len(batch_indices):
+                        raise ExternalAPIError(
+                            "Open-Meteo",
+                            f"Expected {len(batch_indices)} forecast series, got {len(items)}",
+                        )
+
+                    for idx, item in zip(batch_indices, items):
+                        lat, lon = coords[idx]
+                        series = self._parse_series(lat, lon, item)
+                        results[idx] = series
+                        key = f"om:fc:{forecast_days}:{past_days}:{lat:.1f}:{lon:.1f}"
+                        cache.set(key, series, CACHE_TTL_SECONDS)
+
+        return [results[i] for i in range(len(coords))]
+
+    def get_archive_forecasts(
+        self,
+        coords: list[tuple[float, float]],
+        start_date: date,
+        end_date: date,
+    ) -> list[WeatherForecastSeries]:
+        if not coords:
+            return []
+
+        s_str = start_date.isoformat()
+        e_str = end_date.isoformat()
+        results: dict[int, WeatherForecastSeries] = {}
+        uncached_indices: list[int] = []
+
+        for idx, (lat, lon) in enumerate(coords):
+            key = f"om:arch:{s_str}:{e_str}:{lat:.1f}:{lon:.1f}"
             cached = cache.get(key)
             if cached is not None:
                 results[idx] = cached
@@ -124,53 +220,27 @@ class OpenMeteoClient:
                         {
                             "latitude": lats,
                             "longitude": lons,
-                            "hourly": "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall",
+                            "start_date": s_str,
+                            "end_date": e_str,
+                            "hourly": "wind_speed_10m,wind_gusts_10m,rain,snowfall",
                             "wind_speed_unit": "mph",
                             "precipitation_unit": "inch",
                             "timezone": "UTC",
-                            "forecast_days": forecast_days,
                         },
+                        url=ARCHIVE_BASE_URL,
                     )
                     items = payload if isinstance(payload, list) else [payload]
                     if len(items) != len(batch_indices):
                         raise ExternalAPIError(
                             "Open-Meteo",
-                            f"Expected {len(batch_indices)} forecast series, got {len(items)}",
+                            f"Expected {len(batch_indices)} archive series, got {len(items)}",
                         )
 
                     for idx, item in zip(batch_indices, items):
                         lat, lon = coords[idx]
-                        hourly_data = item.get("hourly") or {}
-                        times = hourly_data.get("time") or []
-                        winds = hourly_data.get("wind_speed_10m") or []
-                        gusts = hourly_data.get("wind_gusts_10m") or []
-                        rains = hourly_data.get("rain") or []
-                        showers = hourly_data.get("showers") or []
-                        snows = hourly_data.get("snowfall") or []
-
-                        points: list[HourlyWeatherPoint] = []
-                        for t_str, w, g, r, sh, sn in zip(times, winds, gusts, rains, showers, snows):
-                            w_val = _float_or_none(w)
-                            g_val = _float_or_none(g)
-                            r_val = _float_or_none(r)
-                            sh_val = _float_or_none(sh)
-                            sn_val = _float_or_none(sn)
-                            rain_total = (
-                                (r_val + sh_val) if (r_val is not None and sh_val is not None) else None
-                            )
-                            points.append(
-                                HourlyWeatherPoint(
-                                    time_utc=_parse_utc_hour(t_str),
-                                    wind_mph=w_val,
-                                    gusts_mph=g_val,
-                                    rain_in_hr=rain_total,
-                                    snow_in_hr=sn_val,
-                                )
-                            )
-
-                        series = WeatherForecastSeries(lat=lat, lon=lon, hourly=points)
+                        series = self._parse_series(lat, lon, item)
                         results[idx] = series
-                        key = f"om:fc:{forecast_days}:{lat:.1f}:{lon:.1f}"
-                        cache.set(key, series, CACHE_TTL_SECONDS)
+                        key = f"om:arch:{s_str}:{e_str}:{lat:.1f}:{lon:.1f}"
+                        cache.set(key, series, ARCHIVE_CACHE_TTL_SECONDS)
 
         return [results[i] for i in range(len(coords))]

@@ -1,9 +1,9 @@
-"""Trip planning orchestration service."""
+"""Trip planning orchestration service supporting any past, forecast, or climatology date."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from routing.clients import (
@@ -11,7 +11,6 @@ from routing.clients import (
     HourlyWeatherPoint,
     OpenMeteoClient,
     OsrmRoutingClient,
-    RawRoute,
     RoutingClient,
     WeatherClient,
     WeatherForecastSeries,
@@ -25,13 +24,18 @@ from routing.risk import (
 )
 from routing.services.checkpoints import METERS_PER_MILE, build_route_checkpoints
 from routing.services.heatmap import build_heatmap_geojson, sample_corridor_points
+from routing.services.weather_sources import (
+    classify_eta_source,
+    previous_five_years_datetimes,
+    summarize_five_year_samples,
+)
 
 TRACTOR_TARE_WEIGHT_LB = 35_000.0
 VALID_INTERVALS = (10, 25, 50)
 
 
 class PlanValidationError(ValueError):
-    """Raised when user trip inputs are invalid or outside forecast range."""
+    """Raised when user trip inputs are invalid."""
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,20 @@ class TripPlanRequest:
     departure_local: str
     load_lb: float
     interval_miles: int
+
+
+@dataclass(frozen=True)
+class EvaluatedHourWeather:
+    wind_mph: float
+    gusts_mph: float
+    rain_in_hr: float
+    snow_in_hr: float
+    level: RiskLevel
+    label: str
+    rule: str
+    source_label: str
+    high_or_worse_years: int | None = None
+    total_years: int | None = None
 
 
 def _perpendicular_distance(
@@ -100,42 +118,43 @@ def _downsample_coords(coords: list[tuple[float, float]], max_points: int = 3000
     return [[lon, lat] for lat, lon in simplified]
 
 
-def _pick_weather_at_eta(
-    series: WeatherForecastSeries,
-    eta_utc: datetime,
-) -> tuple[float, float, float, float]:
-    """Pick (wind_mph, gusts_mph, rain_in_hr, snow_in_hr) for the hour containing eta_utc."""
-    by_time: dict[datetime, HourlyWeatherPoint] = {pt.time_utc: pt for pt in series.hourly}
-    wind_hour = eta_utc.replace(minute=0, second=0, microsecond=0)
-    precip_hour = wind_hour + timedelta(hours=1)
-
-    w_pt = by_time.get(wind_hour)
+def _extract_hour_sample(
+    by_time: dict[datetime, HourlyWeatherPoint],
+    target_hour: datetime,
+) -> tuple[float, float, float, float] | None:
+    precip_hour = target_hour + timedelta(hours=1)
+    w_pt = by_time.get(target_hour)
     if w_pt is None:
-        raise PlanValidationError(
-            f"Trip ETA ({eta_utc.isoformat()}) extends beyond the available weather forecast range."
-        )
+        return None
     p_pt = by_time.get(precip_hour) or w_pt
-
     if (
         w_pt.wind_mph is None
         or w_pt.gusts_mph is None
         or p_pt.rain_in_hr is None
         or p_pt.snow_in_hr is None
     ):
-        raise ExternalAPIError(
-            "Open-Meteo",
-            f"Missing weather data at {wind_hour.isoformat()}; cannot classify risk as Low.",
-        )
-
+        return None
     return w_pt.wind_mph, w_pt.gusts_mph, p_pt.rain_in_hr, p_pt.snow_in_hr
+
+
+def _index_series_map(
+    coords: list[tuple[float, float]],
+    series_list: list[WeatherForecastSeries],
+) -> dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]]:
+    return {
+        (round(lat, 1), round(lon, 1)): {pt.time_utc: pt for pt in fc.hourly}
+        for (lat, lon), fc in zip(coords, series_list)
+    }
 
 
 def build_trip_plan(
     req: TripPlanRequest,
     routing_client: RoutingClient | None = None,
     weather_client: WeatherClient | None = None,
+    now_utc: datetime | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Execute routing, checkpoint weather lookup, risk scoring, ranking, and heatmap build."""
+    """Execute routing, any-date weather lookup, risk scoring, ranking, and heatmap build."""
     if not (0 <= req.load_lb <= 80_000):
         raise PlanValidationError("Load weight must be between 0 and 80,000 lb.")
     if req.interval_miles not in VALID_INTERVALS:
@@ -146,8 +165,12 @@ def build_trip_plan(
     except ValueError as exc:
         raise PlanValidationError("Invalid departure date/time format.") from exc
 
+    current_utc = now_utc or datetime.now(timezone.utc)
     r_client = routing_client or OsrmRoutingClient()
     w_client = weather_client or OpenMeteoClient()
+
+    if on_progress:
+        on_progress("routes")
 
     origin_tz_name, _ = w_client.get_timezone(req.origin_lat, req.origin_lon)
     origin_tz = ZoneInfo(origin_tz_name)
@@ -158,16 +181,31 @@ def build_trip_plan(
     departure_utc = departure_local_dt.astimezone(timezone.utc)
 
     gross_weight_lb = req.load_lb + TRACTOR_TARE_WEIGHT_LB
-    raw_routes, routing_notice = r_client.get_routes(
-        origin=(req.origin_lat, req.origin_lon),
-        destination=(req.destination_lat, req.destination_lon),
-        gross_weight_lb=gross_weight_lb,
-        departure_utc=departure_utc,
-    )
+    try:
+        raw_routes, routing_notice = r_client.get_routes(
+            origin=(req.origin_lat, req.origin_lon),
+            destination=(req.destination_lat, req.destination_lon),
+            gross_weight_lb=gross_weight_lb,
+            departure_utc=departure_utc,
+        )
+    except ExternalAPIError:
+        # If a routing provider rejects a past departure time, retry with current time for geometry
+        if departure_utc < current_utc:
+            raw_routes, routing_notice = r_client.get_routes(
+                origin=(req.origin_lat, req.origin_lon),
+                destination=(req.destination_lat, req.destination_lon),
+                gross_weight_lb=gross_weight_lb,
+                departure_utc=current_utc,
+            )
+        else:
+            raise
 
-    # Checkpoints and heatmap points
+    if on_progress:
+        on_progress("weather")
+
     route_checkpoints: dict[str, list[Any]] = {}
     all_coords_rounded: dict[tuple[float, float], tuple[float, float]] = {}
+    needed_hours: set[datetime] = set()
 
     for route in raw_routes:
         cps = build_route_checkpoints(route, req.interval_miles, departure_utc)
@@ -175,22 +213,165 @@ def build_trip_plan(
         for cp in cps:
             key = (round(cp.lat, 1), round(cp.lon, 1))
             all_coords_rounded.setdefault(key, (cp.lat, cp.lon))
+            needed_hours.add(cp.eta_utc.replace(minute=0, second=0, microsecond=0))
 
     heatmap_points = sample_corridor_points(raw_routes)
     for lat, lon in heatmap_points:
         key = (round(lat, 1), round(lon, 1))
         all_coords_rounded.setdefault(key, (lat, lon))
 
-    # Validate forecast horizon before or after fetching (fetch 7 days and check ETA)
+    base_hm_hour = departure_utc.replace(minute=0, second=0, microsecond=0)
+    for h in range(49):
+        needed_hours.add(base_hm_hour + timedelta(hours=h))
+
     unique_coords = list(all_coords_rounded.values())
-    forecasts = w_client.get_hourly_forecasts(unique_coords, forecast_days=7)
-    series_by_coord: dict[tuple[float, float], WeatherForecastSeries] = {
-        (round(lat, 1), round(lon, 1)): fc
-        for (lat, lon), fc in zip(unique_coords, forecasts)
-    }
+
+    # Partition needed hours by Open-Meteo source
+    need_forecast = False
+    need_past_days = False
+    archive_dates: set[date] = set()
+    clim_years: dict[int, set[date]] = {}
+
+    for hr in needed_hours:
+        src = classify_eta_source(hr, current_utc)
+        if src.kind == "forecast":
+            need_forecast = True
+        elif src.kind == "forecast_past":
+            need_forecast = True
+            need_past_days = True
+        elif src.kind == "archive":
+            archive_dates.add(hr.date())
+            archive_dates.add((hr + timedelta(hours=1)).date())
+        else:
+            for hist_dt in previous_five_years_datetimes(hr, current_utc):
+                s = clim_years.setdefault(hist_dt.year, set())
+                s.add(hist_dt.date())
+                s.add((hist_dt + timedelta(hours=1)).date())
+
+    forecast_map: dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]] = {}
+    if need_forecast:
+        fc_list = w_client.get_hourly_forecasts(
+            unique_coords,
+            forecast_days=16,
+            past_days=7 if need_past_days else 0,
+        )
+        forecast_map = _index_series_map(unique_coords, fc_list)
+
+    archive_map: dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]] = {}
+    if archive_dates:
+        arch_list = w_client.get_archive_forecasts(
+            unique_coords,
+            start_date=min(archive_dates),
+            end_date=max(archive_dates),
+        )
+        archive_map = _index_series_map(unique_coords, arch_list)
+
+    clim_maps_by_year: dict[int, dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]]] = {}
+    for y, dates in sorted(clim_years.items()):
+        y_list = w_client.get_archive_forecasts(
+            unique_coords,
+            start_date=min(dates),
+            end_date=max(dates),
+        )
+        clim_maps_by_year[y] = _index_series_map(unique_coords, y_list)
+
+    if on_progress:
+        on_progress("risk")
+
+    eval_cache: dict[tuple[tuple[float, float], datetime], EvaluatedHourWeather] = {}
+
+    def evaluate_at(coord_key: tuple[float, float], eta_utc: datetime) -> EvaluatedHourWeather:
+        target_hour = eta_utc.replace(minute=0, second=0, microsecond=0)
+        cache_key = (coord_key, target_hour)
+        if cache_key in eval_cache:
+            return eval_cache[cache_key]
+
+        src = classify_eta_source(target_hour, current_utc)
+        if src.kind in ("forecast", "forecast_past"):
+            sample = _extract_hour_sample(forecast_map.get(coord_key, {}), target_hour)
+            if sample is None:
+                raise ExternalAPIError(
+                    "Open-Meteo",
+                    f"Missing forecast weather data at {target_hour.isoformat()}; cannot classify as Low.",
+                )
+            wind_mph, gusts_mph, rain_in_hr, snow_in_hr = sample
+            risk = classify_checkpoint_weather(
+                wind_mph=wind_mph,
+                rain_in_hr=rain_in_hr,
+                snow_in_hr=snow_in_hr,
+                load_lb=req.load_lb,
+            )
+            evaluated = EvaluatedHourWeather(
+                wind_mph=wind_mph,
+                gusts_mph=gusts_mph,
+                rain_in_hr=rain_in_hr,
+                snow_in_hr=snow_in_hr,
+                level=risk.level,
+                label=risk.label,
+                rule=risk.rule,
+                source_label=src.label,
+            )
+        elif src.kind == "archive":
+            sample = _extract_hour_sample(archive_map.get(coord_key, {}), target_hour)
+            if sample is None:
+                raise ExternalAPIError(
+                    "Open-Meteo",
+                    f"Missing historical weather data at {target_hour.isoformat()}; cannot classify as Low.",
+                )
+            wind_mph, gusts_mph, rain_in_hr, snow_in_hr = sample
+            risk = classify_checkpoint_weather(
+                wind_mph=wind_mph,
+                rain_in_hr=rain_in_hr,
+                snow_in_hr=snow_in_hr,
+                load_lb=req.load_lb,
+            )
+            evaluated = EvaluatedHourWeather(
+                wind_mph=wind_mph,
+                gusts_mph=gusts_mph,
+                rain_in_hr=rain_in_hr,
+                snow_in_hr=snow_in_hr,
+                level=risk.level,
+                label=risk.label,
+                rule=risk.rule,
+                source_label=src.label,
+            )
+        else:
+            hist_dts = previous_five_years_datetimes(target_hour, current_utc)
+            samples: list[tuple[float, float, float, float]] = []
+            for hist_dt in hist_dts:
+                cmap = clim_maps_by_year.get(hist_dt.year, {})
+                s = _extract_hour_sample(cmap.get(coord_key, {}), hist_dt)
+                if s is not None:
+                    samples.append(s)
+            if not samples:
+                raise ExternalAPIError(
+                    "Open-Meteo",
+                    f"Missing 5-year historical data for {target_hour.isoformat()}; cannot classify as Low.",
+                )
+            clim = summarize_five_year_samples(samples, req.load_lb)
+            evaluated = EvaluatedHourWeather(
+                wind_mph=clim.wind_mph,
+                gusts_mph=clim.gusts_mph,
+                rain_in_hr=clim.rain_in_hr,
+                snow_in_hr=clim.snow_in_hr,
+                level=clim.median_level,
+                label=clim.label,
+                rule=clim.rule,
+                source_label=src.label,
+                high_or_worse_years=clim.high_or_worse_years,
+                total_years=clim.total_years,
+            )
+
+        eval_cache[cache_key] = evaluated
+        return evaluated
 
     route_outputs: list[dict[str, Any]] = []
     ranking_inputs: list[RouteMetricsInput] = []
+    seen_sources: list[str] = []
+
+    def record_source(label: str) -> None:
+        if label not in seen_sources:
+            seen_sources.append(label)
 
     for route in raw_routes:
         cps = route_checkpoints[route.route_id]
@@ -198,33 +379,31 @@ def build_trip_plan(
         cp_levels: list[tuple[float, RiskLevel]] = []
 
         for cp in cps:
-            fc = series_by_coord[(round(cp.lat, 1), round(cp.lon, 1))]
-            wind_mph, gusts_mph, rain_in_hr, snow_in_hr = _pick_weather_at_eta(fc, cp.eta_utc)
-            risk = classify_checkpoint_weather(
-                wind_mph=wind_mph,
-                rain_in_hr=rain_in_hr,
-                snow_in_hr=snow_in_hr,
-                load_lb=req.load_lb,
-            )
-            cp_levels.append((cp.mile_marker, risk.level))
+            coord_key = (round(cp.lat, 1), round(cp.lon, 1))
+            ev = evaluate_at(coord_key, cp.eta_utc)
+            record_source(ev.source_label)
+            cp_levels.append((cp.mile_marker, ev.level))
             eta_local = cp.eta_utc.astimezone(origin_tz)
-            cp_payloads.append(
-                {
-                    "index": cp.index,
-                    "mile_marker": cp.mile_marker,
-                    "lat": round(cp.lat, 5),
-                    "lon": round(cp.lon, 5),
-                    "eta_utc": cp.eta_utc.isoformat(),
-                    "eta_local": eta_local.strftime("%Y-%m-%d %H:%M"),
-                    "wind_mph": round(wind_mph, 1),
-                    "gusts_mph": round(gusts_mph, 1),
-                    "rain_in_hr": round(rain_in_hr, 2),
-                    "snow_in_hr": round(snow_in_hr, 2),
-                    "risk_level": int(risk.level),
-                    "risk_label": risk.label,
-                    "rule": risk.rule,
-                }
-            )
+            cp_payload: dict[str, Any] = {
+                "index": cp.index,
+                "mile_marker": cp.mile_marker,
+                "lat": round(cp.lat, 5),
+                "lon": round(cp.lon, 5),
+                "eta_utc": cp.eta_utc.isoformat(),
+                "eta_local": eta_local.strftime("%Y-%m-%d %H:%M"),
+                "wind_mph": round(ev.wind_mph, 1),
+                "gusts_mph": round(ev.gusts_mph, 1),
+                "rain_in_hr": round(ev.rain_in_hr, 2),
+                "snow_in_hr": round(ev.snow_in_hr, 2),
+                "risk_level": int(ev.level),
+                "risk_label": ev.label,
+                "rule": ev.rule,
+                "source_label": ev.source_label,
+            }
+            if ev.high_or_worse_years is not None:
+                cp_payload["high_or_worse_years"] = ev.high_or_worse_years
+                cp_payload["total_years"] = ev.total_years
+            cp_payloads.append(cp_payload)
 
         summary = compute_route_risk_summary(cp_levels)
         distance_miles = round(route.distance_meters / METERS_PER_MILE, 1)
@@ -268,10 +447,12 @@ def build_trip_plan(
 
     heatmap_geojson = build_heatmap_geojson(
         points=heatmap_points,
-        series_by_coord=series_by_coord,
         departure_utc=departure_utc,
-        load_lb=req.load_lb,
+        now_utc=current_utc,
+        score_at_coord_hour=lambda ck, hr: evaluate_at(ck, hr).level,
     )
+    for hs in heatmap_geojson.get("hour_sources", []):
+        record_source(hs)
 
     return {
         "origin": {
@@ -291,6 +472,7 @@ def build_trip_plan(
         "gross_weight_lb": gross_weight_lb,
         "interval_miles": req.interval_miles,
         "routing_notice": routing_notice,
+        "data_sources": seen_sources,
         "recommendation": {
             "recommended_route_id": ranked.recommended_route_id,
             "all_routes_unsafe": ranked.all_routes_unsafe,

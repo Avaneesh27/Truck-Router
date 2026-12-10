@@ -421,7 +421,8 @@ body,
 /* Results & Route Cards */
 .results-sheet {
   pointer-events: auto;
-  flex: 1;
+  flex: 0 1 auto;
+  max-height: 60vh;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -431,6 +432,79 @@ body,
   border-radius: 16px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
   overflow: hidden;
+}
+
+.results-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  background: #f8fafc;
+}
+
+.results-header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.results-count-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.source-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.source-badge {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: #1e40af;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.collapse-results-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.step-pills {
+  display: flex;
+  gap: 4px;
+}
+
+.step-pill {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: capitalize;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.step-pill.active {
+  background: #2563eb;
+  color: #ffffff;
 }
 
 .sheet-handle {
@@ -777,6 +851,89 @@ body,
 .slider-datetime {
   color: #334155;
   font-weight: 600;
+}
+
+.slider-source-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #1e40af;
+}
+
+.cp-source {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #1e40af;
+  margin-top: 2px;
+}
+
+/* Branded first-load intro (<1.5s, non-blocking) */
+.intro-pill {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  pointer-events: none;
+  background: rgba(15, 23, 42, 0.92);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.25);
+  animation: introFade 1.2s ease forwards;
+}
+
+.intro-track {
+  position: relative;
+  width: 64px;
+  height: 22px;
+  overflow: hidden;
+}
+
+.intro-track svg {
+  width: 64px;
+  height: 22px;
+}
+
+.intro-truck {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  color: #60a5fa;
+  animation: truckMove 0.95s ease-out forwards;
+}
+
+@keyframes truckMove {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(44px);
+  }
+}
+
+@keyframes introFade {
+  0%, 75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-pill,
+  .intro-truck,
+  .red-pin-drop,
+  .skeleton-line,
+  .skeleton-bar,
+  .spin {
+    animation: none !important;
+  }
 }
 
 .hour-slider {

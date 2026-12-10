@@ -12,7 +12,7 @@ interface RouteCardProps {
   departureUtc: string;
   originTimeZone: string;
   isRecommended: boolean;
-  recommendationReason: string;
+  shortReason: string;
   isSelected: boolean;
   distanceUnit: DistanceUnit;
   onSelect: () => void;
@@ -24,20 +24,12 @@ function formatDuration(seconds: number): string {
   return `${hrs}h ${String(mins).padStart(2, "0")}m`;
 }
 
-function firstSentence(text: string): string {
-  const idx = text.indexOf(".");
-  if (idx === -1) return text;
-  // Keep up to the first period that isn't part of a decimal like 0.0
-  const match = text.match(/^.*?\.(?=\s|$)/);
-  return match ? match[0] : text;
-}
-
 export function RouteCard({
   route,
   departureUtc,
   originTimeZone,
   isRecommended,
-  recommendationReason,
+  shortReason,
   isSelected,
   distanceUnit,
   onSelect,
@@ -99,9 +91,7 @@ export function RouteCard({
 
       {isSelected && (
         <div className="route-details">
-          {isRecommended && (
-            <p className="rec-short-reason">{firstSentence(recommendationReason)}</p>
-          )}
+          {isRecommended && <p className="rec-short-reason">{shortReason}</p>}
           <div className="risk-miles-row">
             {nonZeroChips.map((chip) => (
               <span key={chip.label} className={`risk-chip ${chip.cls}`}>

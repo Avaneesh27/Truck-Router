@@ -105,6 +105,8 @@ export function RouteMap({
   distanceUnitRef.current = distanceUnit;
   onSelectRouteRef.current = onSelectRoute;
 
+  const sliderSourceLabel = plan?.heatmap.hour_sources?.[heatmapHour] ?? "";
+
   const forecastTimeLabel = useMemo(() => {
     if (!plan) return "";
     const base = new Date(plan.departure_utc);
@@ -289,6 +291,7 @@ export function RouteMap({
               <div><span>Snow</span><strong>${escapeHtml(formatPrecip(Number(p.snow_in_hr), unit))}</strong></div>
             </div>
             <div class="cp-rule">Rule: ${escapeHtml(String(p.rule))}</div>
+            <div class="cp-source">Source: ${escapeHtml(String(p.source_label || "Forecast"))}</div>
           </div>
         `;
 
@@ -411,6 +414,7 @@ export function RouteMap({
             risk_level: cp.risk_level,
             risk_label: cp.risk_label,
             rule: cp.rule,
+            source_label: cp.source_label,
           },
         }))
       );
@@ -513,6 +517,9 @@ export function RouteMap({
               <span className="slider-offset">+{heatmapHour} h</span>
               <span className="slider-datetime">{forecastTimeLabel}</span>
             </div>
+            {sliderSourceLabel && (
+              <div className="slider-source-label">{sliderSourceLabel}</div>
+            )}
             <input
               type="range"
               min={0}

@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpDown,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   Info,
   Loader2,
   Navigation,
   Truck,
 } from "lucide-react";
-import { fetchPlaceSuggestions, planTrip } from "./api";
+import { fetchPlaceSuggestions, planTrip, type PlanProgressStep } from "./api";
 import { PlaceInput } from "./components/PlaceInput";
 import { RouteCard } from "./components/RouteCard";
 import { RouteMap } from "./components/RouteMap";
@@ -16,6 +18,7 @@ import type { PlaceSuggestion, TripPlanResponse } from "./types";
 import {
   INTERVAL_OPTIONS,
   MAX_LOAD_LB,
+  formatShortRecommendation,
   kgToLbExact,
   lbToKg,
   lbToKgExact,
@@ -37,6 +40,12 @@ function shortPlace(label: string): string {
   return label.split(",")[0]?.trim() || label;
 }
 
+const STEP_LABELS: Record<PlanProgressStep, string> = {
+  routes: "1/3 Fetching routes...",
+  weather: "2/3 Fetching weather...",
+  risk: "3/3 Scoring risk...",
+};
+
 export function App() {
   const [origin, setOrigin] = useState<PlaceSuggestion | null>(null);
   const [destination, setDestination] = useState<PlaceSuggestion | null>(null);
@@ -49,8 +58,15 @@ export function App() {
   const [distanceUnit, setDistanceUnit] = useState<DistanceUnit>("mi");
   const [intervalMiles, setIntervalMiles] = useState<10 | 25 | 50>(25);
 
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+
   const [formCollapsed, setFormCollapsed] = useState(false);
+  const [resultsCollapsed, setResultsCollapsed] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [progressStep, setProgressStep] = useState<PlanProgressStep | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<TripPlanResponse | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
@@ -58,9 +74,14 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [showHeatmap, setShowHeatmap] = useState(true);
 
-  // Mobile draggable bottom sheet state: 'peek' | 'half' | 'full'
-  const [sheetState, setSheetState] = useState<"peek" | "half" | "full">("half");
+  const [sheetState, setSheetState] = useState<"peek" | "half" | "full">("peek");
   const dragStartYRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!showIntro) return;
+    const t = window.setTimeout(() => setShowIntro(false), 1200);
+    return () => window.clearTimeout(t);
+  }, [showIntro]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -98,6 +119,7 @@ export function App() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setProgressStep("routes");
     setError(null);
     setIsPlaying(false);
     try {
@@ -120,33 +142,39 @@ export function App() {
       if (!resolvedOrigin || !resolvedDestination) {
         setError("Please enter a valid city or address for both origin and destination.");
         setLoading(false);
+        setProgressStep(null);
         return;
       }
 
-      const result = await planTrip({
-        origin: {
-          lat: resolvedOrigin.lat,
-          lon: resolvedOrigin.lon,
-          label: resolvedOrigin.label,
+      const result = await planTrip(
+        {
+          origin: {
+            lat: resolvedOrigin.lat,
+            lon: resolvedOrigin.lon,
+            label: resolvedOrigin.label,
+          },
+          destination: {
+            lat: resolvedDestination.lat,
+            lon: resolvedDestination.lon,
+            label: resolvedDestination.label,
+          },
+          departure_time: departureTime,
+          load_lb: Math.max(0, Math.min(MAX_LOAD_LB, loadLb)),
+          interval_miles: intervalMiles,
         },
-        destination: {
-          lat: resolvedDestination.lat,
-          lon: resolvedDestination.lon,
-          label: resolvedDestination.label,
-        },
-        departure_time: departureTime,
-        load_lb: Math.max(0, Math.min(MAX_LOAD_LB, loadLb)),
-        interval_miles: intervalMiles,
-      });
+        (step) => setProgressStep(step)
+      );
       setPlan(result);
       setSelectedRouteId(result.recommendation.recommended_route_id);
       setHeatmapHour(0);
       setFormCollapsed(true);
+      setResultsCollapsed(false);
       setSheetState(window.innerWidth <= 768 ? "peek" : "half");
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
+      setProgressStep(null);
     }
   };
 
@@ -172,8 +200,37 @@ export function App() {
       distanceUnit === "km" ? "kmLabel" : "miLabel"
     ] ?? `${intervalMiles} mi`;
 
+  const shortReason = plan
+    ? formatShortRecommendation(
+        plan.routes,
+        plan.recommendation.recommended_route_id,
+        plan.recommendation.all_routes_unsafe,
+        distanceUnit
+      )
+    : "";
+
   return (
     <div className="map-app">
+      {showIntro && (
+        <div className="intro-pill" aria-hidden="true">
+          <div className="intro-track">
+            <svg width="180" height="24" viewBox="0 0 180 24" fill="none">
+              <path
+                d="M8 16 C 55 4, 125 20, 172 10"
+                stroke="#93c5fd"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray="6 4"
+              />
+            </svg>
+            <div className="intro-truck">
+              <Truck size={18} />
+            </div>
+          </div>
+          <span>Weather-Aware Truck Router</span>
+        </div>
+      )}
+
       <div className="fullscreen-map">
         <RouteMap
           origin={origin}
@@ -271,6 +328,43 @@ export function App() {
                   />
                 </div>
 
+                <div className="meta-cell">
+                  <div className="meta-label-row">
+                    <span className="meta-label">Interval</span>
+                    <div className="unit-toggle" role="group" aria-label="Distance unit">
+                      <button
+                        type="button"
+                        className={`unit-btn ${distanceUnit === "mi" ? "active" : ""}`}
+                        onClick={() => setDistanceUnit("mi")}
+                      >
+                        mi
+                      </button>
+                      <button
+                        type="button"
+                        className={`unit-btn ${distanceUnit === "km" ? "active" : ""}`}
+                        onClick={() => setDistanceUnit("km")}
+                      >
+                        km
+                      </button>
+                    </div>
+                  </div>
+                  <div className="segmented">
+                    {INTERVAL_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.miles}
+                        type="button"
+                        className={`seg-btn ${intervalMiles === opt.miles ? "active" : ""}`}
+                        onClick={() => setIntervalMiles(opt.miles)}
+                      >
+                        {distanceUnit === "km"
+                          ? opt.kmLabel.replace(" km", "")
+                          : opt.miLabel.replace(" mi", "")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
               <div className="load-slider-row">
                 <div className="meta-label-row">
                   <label htmlFor="load-input" className="meta-label">
@@ -318,48 +412,11 @@ export function App() {
                 </div>
               </div>
 
-                <div className="meta-cell">
-                  <div className="meta-label-row">
-                    <span className="meta-label">Interval</span>
-                    <div className="unit-toggle" role="group" aria-label="Distance unit">
-                      <button
-                        type="button"
-                        className={`unit-btn ${distanceUnit === "mi" ? "active" : ""}`}
-                        onClick={() => setDistanceUnit("mi")}
-                      >
-                        mi
-                      </button>
-                      <button
-                        type="button"
-                        className={`unit-btn ${distanceUnit === "km" ? "active" : ""}`}
-                        onClick={() => setDistanceUnit("km")}
-                      >
-                        km
-                      </button>
-                    </div>
-                  </div>
-                  <div className="segmented">
-                    {INTERVAL_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.miles}
-                        type="button"
-                        className={`seg-btn ${intervalMiles === opt.miles ? "active" : ""}`}
-                        onClick={() => setIntervalMiles(opt.miles)}
-                      >
-                        {distanceUnit === "km"
-                          ? opt.kmLabel.replace(" km", "")
-                          : opt.miLabel.replace(" mi", "")}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
               <button type="submit" className="submit-btn" disabled={loading}>
                 {loading ? (
                   <>
                     <Loader2 size={16} className="spin" />
-                    Planning Route...
+                    {progressStep ? STEP_LABELS[progressStep] : "Planning..."}
                   </>
                 ) : (
                   <>
@@ -381,6 +438,21 @@ export function App() {
 
         {loading && (
           <section className="results-sheet half" aria-label="Loading routes">
+            <div className="results-header-bar">
+              <span className="results-count-title">
+                {progressStep ? STEP_LABELS[progressStep] : "Planning..."}
+              </span>
+              <div className="step-pills">
+                {(["routes", "weather", "risk"] as const).map((s) => (
+                  <span
+                    key={s}
+                    className={`step-pill ${progressStep === s ? "active" : ""}`}
+                  >
+                    {s}
+                  </span>
+                ))}
+              </div>
+            </div>
             <div className="results-scroll">
               {[0, 1, 2].map((i) => (
                 <div key={i} className="skeleton-card">
@@ -395,7 +467,9 @@ export function App() {
 
         {!loading && plan && (
           <section
-            className={`results-sheet ${sheetState}`}
+            className={`results-sheet ${sheetState} ${
+              resultsCollapsed ? "desktop-collapsed" : ""
+            }`}
             aria-label="Route comparison"
           >
             <div
@@ -417,39 +491,66 @@ export function App() {
               </span>
             </div>
 
-            <div className="results-scroll">
-              {plan.recommendation.all_routes_unsafe && (
-                <div className="banner danger">
-                  <AlertTriangle size={16} />
-                  <span>{plan.recommendation.reason}</span>
-                </div>
-              )}
-
-              {plan.routing_notice && (
-                <div className="banner info">
-                  <Info size={16} />
-                  <span>{plan.routing_notice}</span>
-                </div>
-              )}
-
-              <div className="route-cards-list">
-                {plan.routes.map((route) => (
-                  <RouteCard
-                    key={route.route_id}
-                    route={route}
-                    departureUtc={plan.departure_utc}
-                    originTimeZone={plan.origin.timezone}
-                    isRecommended={
-                      route.route_id === plan.recommendation.recommended_route_id
-                    }
-                    recommendationReason={plan.recommendation.reason}
-                    isSelected={route.route_id === selectedRouteId}
-                    distanceUnit={distanceUnit}
-                    onSelect={() => setSelectedRouteId(route.route_id)}
-                  />
-                ))}
+            <div className="results-header-bar">
+              <div className="results-header-meta">
+                <span className="results-count-title">
+                  {plan.routes.length} Route{plan.routes.length === 1 ? "" : "s"}
+                </span>
+                {plan.data_sources && plan.data_sources.length > 0 && (
+                  <div className="source-badges">
+                    {plan.data_sources.map((src) => (
+                      <span key={src} className="source-badge">
+                        {src}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
+              <button
+                type="button"
+                className="collapse-results-btn"
+                onClick={() => setResultsCollapsed((v) => !v)}
+                aria-label={resultsCollapsed ? "Expand routes" : "Collapse routes"}
+              >
+                {resultsCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+              </button>
             </div>
+
+            {!resultsCollapsed && (
+              <div className="results-scroll">
+                {plan.recommendation.all_routes_unsafe && (
+                  <div className="banner danger">
+                    <AlertTriangle size={16} />
+                    <span>{shortReason}</span>
+                  </div>
+                )}
+
+                {plan.routing_notice && (
+                  <div className="banner info">
+                    <Info size={16} />
+                    <span>{plan.routing_notice}</span>
+                  </div>
+                )}
+
+                <div className="route-cards-list">
+                  {plan.routes.map((route) => (
+                    <RouteCard
+                      key={route.route_id}
+                      route={route}
+                      departureUtc={plan.departure_utc}
+                      originTimeZone={plan.origin.timezone}
+                      isRecommended={
+                        route.route_id === plan.recommendation.recommended_route_id
+                      }
+                      shortReason={shortReason}
+                      isSelected={route.route_id === selectedRouteId}
+                      distanceUnit={distanceUnit}
+                      onSelect={() => setSelectedRouteId(route.route_id)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         )}
       </div>

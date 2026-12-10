@@ -124,3 +124,44 @@ export function computeRiskShares(
     }))
     .filter((seg) => seg.percent > 0);
 }
+
+export function formatShortRecommendation(
+  routes: {
+    route_id: string;
+    name: string;
+    no_travel_miles: number;
+    severe_miles: number;
+    high_miles: number;
+    average_risk: number;
+  }[],
+  recommendedId: string | null,
+  allUnsafe: boolean,
+  unit: DistanceUnit
+): string {
+  if (allUnsafe) {
+    return "No route is safe; advise delaying departure.";
+  }
+  const best = routes.find((r) => r.route_id === recommendedId) ?? routes[0];
+  if (!best) return "No viable routes found.";
+  if (routes.length === 1) return "Only viable route found.";
+
+  const runnerUp = routes.find((r) => r.route_id !== best.route_id);
+  if (!runnerUp) return "Only viable route found.";
+
+  if (runnerUp.no_travel_miles > best.no_travel_miles) {
+    return `Avoids ${formatDistance(runnerUp.no_travel_miles, unit)} of No Travel weather.`;
+  }
+  if (runnerUp.severe_miles > best.severe_miles) {
+    return `Avoids ${formatDistance(runnerUp.severe_miles, unit)} of Severe weather.`;
+  }
+  if (runnerUp.high_miles > best.high_miles) {
+    return `Fewest High-risk miles (${formatDistance(best.high_miles, unit)} vs ${formatDistance(runnerUp.high_miles, unit)}).`;
+  }
+  if (runnerUp.average_risk > best.average_risk) {
+    return `Lowest average risk (${best.average_risk.toFixed(2)} vs ${runnerUp.average_risk.toFixed(2)}).`;
+  }
+  if (best.average_risk === 0) {
+    return `Fastest of ${routes.length} equally low-risk routes.`;
+  }
+  return `Fastest of ${routes.length} equally risky routes.`;
+}
