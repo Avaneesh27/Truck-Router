@@ -142,7 +142,7 @@ export function App() {
       setSelectedRouteId(result.recommendation.recommended_route_id);
       setHeatmapHour(0);
       setFormCollapsed(true);
-      setSheetState("half");
+      setSheetState(window.innerWidth <= 768 ? "peek" : "half");
     } catch (err) {
       setError((err as Error).message);
     } finally {
