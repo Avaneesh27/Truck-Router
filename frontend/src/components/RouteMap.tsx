@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
+
+maplibregl.setWorkerUrl(workerUrl);
 import { Pause, Play } from "lucide-react";
 import { RISK_HEX, RISK_META, type RiskLevel, type TripPlanResponse } from "../types";
 
@@ -13,26 +16,7 @@ interface RouteMapProps {
   onTogglePlay: () => void;
 }
 
-const BASEMAP_STYLE: maplibregl.StyleSpecification = {
-  version: 8,
-  sources: {
-    osm: {
-      type: "raster",
-      tiles: ["https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png"],
-      tileSize: 256,
-      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
-    },
-  },
-  layers: [
-    {
-      id: "osm-tiles",
-      type: "raster",
-      source: "osm",
-      minzoom: 0,
-      maxzoom: 19,
-    },
-  ],
-};
+const BASEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 
 function buildHeatmapColorExpr(hour: number): maplibregl.ExpressionSpecification {
   return [
