@@ -1,6 +1,15 @@
+"""Thin DRF API views for health, geocoding, and trip planning."""
+from __future__ import annotations
+
+from typing import Any
+
+from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from routing.clients import ExternalAPIError, PhotonGeocodingClient
+from routing.services import PlanValidationError, TripPlanRequest, build_trip_plan
 
 
 class HealthView(APIView):
@@ -8,3 +17,80 @@ class HealthView(APIView):
 
     def get(self, request: Request) -> Response:
         return Response({"status": "ok"})
+
+
+class GeocodeView(APIView):
+    """Place autocomplete endpoint."""
+
+    def get(self, request: Request) -> Response:
+        q = str(request.query_params.get("q", "")).strip()
+        if len(q) < 2:
+            return Response({"suggestions": []})
+
+        try:
+            suggestions = PhotonGeocodingClient().suggest(q, limit=5)
+        except ExternalAPIError as exc:
+            return Response({"error": exc.message}, status=exc.status_code)
+
+        return Response(
+            {
+                "suggestions": [
+                    {
+                        "label": s.label,
+                        "lat": s.lat,
+                        "lon": s.lon,
+                        "country_code": s.country_code,
+                    }
+                    for s in suggestions
+                ]
+            }
+        )
+
+
+def _parse_point(data: Any, field_name: str) -> tuple[float, float, str]:
+    if not isinstance(data, dict):
+        raise PlanValidationError(f"{field_name} must be an object with lat, lon, and label.")
+    try:
+        lat = float(data["lat"])
+        lon = float(data["lon"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PlanValidationError(f"{field_name} must include numeric lat and lon.") from exc
+    label = str(data.get("label") or f"{lat:.4f}, {lon:.4f}")
+    return lat, lon, label
+
+
+class PlanView(APIView):
+    """Trip planning endpoint returning routes, checkpoints, recommendation, and 49h heatmap."""
+
+    def post(self, request: Request) -> Response:
+        body = request.data
+        if not isinstance(body, dict):
+            return Response({"error": "Request body must be a JSON object."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            o_lat, o_lon, o_label = _parse_point(body.get("origin"), "origin")
+            d_lat, d_lon, d_label = _parse_point(body.get("destination"), "destination")
+            departure_local = str(body.get("departure_time") or "").strip()
+            if not departure_local:
+                raise PlanValidationError("departure_time is required.")
+            load_lb = float(body.get("load_lb", 0))
+            interval_miles = int(body.get("interval_miles", 25))
+
+            req = TripPlanRequest(
+                origin_lat=o_lat,
+                origin_lon=o_lon,
+                origin_label=o_label,
+                destination_lat=d_lat,
+                destination_lon=d_lon,
+                destination_label=d_label,
+                departure_local=departure_local,
+                load_lb=load_lb,
+                interval_miles=interval_miles,
+            )
+            result = build_trip_plan(req)
+        except (PlanValidationError, ValueError, TypeError) as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except ExternalAPIError as exc:
+            return Response({"error": exc.message}, status=exc.status_code)
+
+        return Response(result, status=status.HTTP_200_OK)
