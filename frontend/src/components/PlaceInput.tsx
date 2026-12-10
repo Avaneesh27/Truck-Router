@@ -9,6 +9,7 @@ interface PlaceInputProps {
   placeholder: string;
   value: PlaceSuggestion | null;
   onChange: (place: PlaceSuggestion | null) => void;
+  onTextChange?: (text: string) => void;
 }
 
 export function PlaceInput({
@@ -17,6 +18,7 @@ export function PlaceInput({
   placeholder,
   value,
   onChange,
+  onTextChange,
 }: PlaceInputProps) {
   const [query, setQuery] = useState(value?.label ?? "");
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
@@ -78,6 +80,7 @@ export function PlaceInput({
   const handleSelect = (item: PlaceSuggestion) => {
     onChange(item);
     setQuery(item.label);
+    onTextChange?.(item.label);
     setOpen(false);
     setSuggestions([]);
   };
@@ -98,6 +101,7 @@ export function PlaceInput({
           autoComplete="off"
           onChange={(e) => {
             setQuery(e.target.value);
+            onTextChange?.(e.target.value);
             if (value) onChange(null);
           }}
           onFocus={() => {
@@ -112,6 +116,7 @@ export function PlaceInput({
             aria-label={`Clear ${label}`}
             onClick={() => {
               setQuery("");
+              onTextChange?.("");
               onChange(null);
               setSuggestions([]);
               setOpen(false);

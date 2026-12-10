@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, Loader2, Navigation, Truck } from "lucide-react";
-import { planTrip } from "./api";
+import { fetchPlaceSuggestions, planTrip } from "./api";
 import { PlaceInput } from "./components/PlaceInput";
 import { RouteCard } from "./components/RouteCard";
 import { RouteMap } from "./components/RouteMap";
@@ -19,6 +19,8 @@ function defaultDepartureLocal(): string {
 export function App() {
   const [origin, setOrigin] = useState<PlaceSuggestion | null>(null);
   const [destination, setDestination] = useState<PlaceSuggestion | null>(null);
+  const [originText, setOriginText] = useState("");
+  const [destinationText, setDestinationText] = useState("");
   const [departureTime, setDepartureTime] = useState<string>(defaultDepartureLocal);
   const [loadLb, setLoadLb] = useState<number>(25000);
   const [intervalMiles, setIntervalMiles] = useState<10 | 25 | 50>(25);
@@ -40,20 +42,42 @@ export function App() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!origin || !destination) {
-      setError("Please select both an origin and a destination from the suggestions.");
-      return;
-    }
     setLoading(true);
     setError(null);
     setIsPlaying(false);
     try {
+      let resolvedOrigin = origin;
+      if (!resolvedOrigin && originText.trim().length >= 2) {
+        const matches = await fetchPlaceSuggestions(originText);
+        if (matches.length > 0) {
+          resolvedOrigin = matches[0];
+          setOrigin(resolvedOrigin);
+        }
+      }
+      let resolvedDestination = destination;
+      if (!resolvedDestination && destinationText.trim().length >= 2) {
+        const matches = await fetchPlaceSuggestions(destinationText);
+        if (matches.length > 0) {
+          resolvedDestination = matches[0];
+          setDestination(resolvedDestination);
+        }
+      }
+      if (!resolvedOrigin || !resolvedDestination) {
+        setError("Could not find a matching origin or destination. Please enter a valid city or address.");
+        setLoading(false);
+        return;
+      }
+
       const result = await planTrip({
-        origin: { lat: origin.lat, lon: origin.lon, label: origin.label },
+        origin: {
+          lat: resolvedOrigin.lat,
+          lon: resolvedOrigin.lon,
+          label: resolvedOrigin.label,
+        },
         destination: {
-          lat: destination.lat,
-          lon: destination.lon,
-          label: destination.label,
+          lat: resolvedDestination.lat,
+          lon: resolvedDestination.lon,
+          label: resolvedDestination.label,
         },
         departure_time: departureTime,
         load_lb: loadLb,
@@ -89,6 +113,7 @@ export function App() {
             placeholder="e.g. Chicago, IL"
             value={origin}
             onChange={setOrigin}
+            onTextChange={setOriginText}
           />
           <PlaceInput
             id="destination-input"
@@ -96,6 +121,7 @@ export function App() {
             placeholder="e.g. Denver, CO"
             value={destination}
             onChange={setDestination}
+            onTextChange={setDestinationText}
           />
 
           <div className="field-row">
