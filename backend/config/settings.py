@@ -1,5 +1,6 @@
 """Django settings for Weather-Aware Truck Routing."""
 import os
+import tempfile
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -54,8 +55,9 @@ DATABASES = {}
 
 CACHES = {
     "default": {
-        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "weather-truck-router-cache",
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": str(Path(tempfile.gettempdir()) / "weather_truck_router_cache"),
+        "OPTIONS": {"MAX_ENTRIES": 5000},
     }
 }
 

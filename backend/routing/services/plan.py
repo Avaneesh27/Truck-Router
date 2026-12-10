@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
@@ -139,6 +140,36 @@ def _extract_hour_sample(
     return w_pt.wind_mph, w_pt.gusts_mph, p_pt.rain_in_hr, p_pt.snow_in_hr
 
 
+def _nearest_coord_map(
+    unique_coords: list[tuple[float, float]],
+    sampled_coords: list[tuple[float, float]],
+) -> dict[tuple[float, float], tuple[float, float]]:
+    mapping: dict[tuple[float, float], tuple[float, float]] = {}
+    for lat, lon in unique_coords:
+        best = min(
+            sampled_coords,
+            key=lambda c: (c[0] - lat) ** 2 + (c[1] - lon) ** 2,
+        )
+        mapping[weather_coord_key(lat, lon)] = best
+    return mapping
+
+
+def _dedupe_and_cap(
+    coords: list[tuple[float, float]],
+    grid_deg: float,
+    max_pts: int,
+) -> list[tuple[float, float]]:
+    by_cell: dict[tuple[int, int], tuple[float, float]] = {}
+    for lat, lon in coords:
+        cell = (round(lat / grid_deg), round(lon / grid_deg))
+        by_cell.setdefault(cell, (lat, lon))
+    pts = list(by_cell.values())
+    if len(pts) > max_pts:
+        step = (len(pts) - 1) / (max_pts - 1)
+        pts = [pts[round(i * step)] for i in range(max_pts)]
+    return pts
+
+
 def _index_series_map(
     coords: list[tuple[float, float]],
     series_list: list[WeatherForecastSeries],
@@ -263,35 +294,42 @@ def build_trip_plan(
 
     archive_map: dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]] = {}
     if archive_dates:
+        arch_coords = _dedupe_and_cap(unique_coords, grid_deg=0.75, max_pts=45)
         arch_list = w_client.get_archive_forecasts(
-            unique_coords,
+            arch_coords,
             start_date=min(archive_dates),
             end_date=max(archive_dates),
         )
-        archive_map = _index_series_map(unique_coords, arch_list)
+        by_arch = {
+            pt_coord: {pt.time_utc: pt for pt in fc.hourly}
+            for pt_coord, fc in zip(arch_coords, arch_list)
+        }
+        nearest_arch = _nearest_coord_map(unique_coords, arch_coords)
+        archive_map = {
+            wkey: by_arch[nearest_arch[wkey]]
+            for wkey in (weather_coord_key(lat, lon) for lat, lon in unique_coords)
+        }
 
     clim_maps_by_year: dict[int, dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]]] = {}
     if clim_years:
-        # Deduplicate climatology (>16d) to a 1.0 deg grid so each year is 1 lightweight batch
-        clim_coords_map: dict[tuple[float, float], tuple[float, float]] = {}
-        for lat, lon in unique_coords:
-            ckey = (float(round(lat)), float(round(lon)))
-            clim_coords_map.setdefault(ckey, (lat, lon))
-        clim_coords = list(clim_coords_map.values())
+        clim_coords = _dedupe_and_cap(unique_coords, grid_deg=1.0, max_pts=25)
+        nearest_clim = _nearest_coord_map(unique_coords, clim_coords)
 
-        for y, dates in sorted(clim_years.items()):
+        for idx_y, (y, dates) in enumerate(sorted(clim_years.items())):
+            if idx_y > 0:
+                time.sleep(0.25)
             y_list = w_client.get_archive_forecasts(
                 clim_coords,
                 start_date=min(dates),
                 end_date=max(dates),
             )
-            by_clim_key = {
-                (float(round(lat)), float(round(lon))): {pt.time_utc: pt for pt in fc.hourly}
-                for (lat, lon), fc in zip(clim_coords, y_list)
+            by_clim = {
+                pt_coord: {pt.time_utc: pt for pt in fc.hourly}
+                for pt_coord, fc in zip(clim_coords, y_list)
             }
             clim_maps_by_year[y] = {
-                weather_coord_key(lat, lon): by_clim_key[(float(round(lat)), float(round(lon)))]
-                for lat, lon in unique_coords
+                wkey: by_clim[nearest_clim[wkey]]
+                for wkey in (weather_coord_key(lat, lon) for lat, lon in unique_coords)
             }
 
     if on_progress:

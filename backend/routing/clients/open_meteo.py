@@ -59,17 +59,26 @@ class OpenMeteoClient:
                     headers={"User-Agent": USER_AGENT},
                     timeout=18.0,
                 )
-                if resp.status_code in (429, 502, 503, 504) and attempt < len(delays):
+                if resp.status_code in (429, 502, 503, 504):
                     retry_after = resp.headers.get("Retry-After")
-                    wait_s = delays[attempt]
-                    if retry_after and retry_after.isdigit():
-                        wait_s = min(5.0, max(wait_s, float(retry_after)))
-                    time.sleep(wait_s)
-                    continue
+                    retry_sec = float(retry_after) if (retry_after and retry_after.isdigit()) else 0.0
+                    if resp.status_code == 429 and retry_sec > 30:
+                        reason = ""
+                        try:
+                            reason = str(resp.json().get("reason") or "")
+                        except ValueError:
+                            pass
+                        mins = max(1, round(retry_sec / 60))
+                        msg = reason or f"Open-Meteo rate limit reached (429). Try again in ~{mins} min."
+                        raise ExternalAPIError("Open-Meteo", msg, status_code=429)
+                    if attempt < len(delays):
+                        wait_s = min(5.0, max(delays[attempt], retry_sec))
+                        time.sleep(wait_s)
+                        continue
                 if resp.status_code == 429:
                     raise ExternalAPIError(
                         "Open-Meteo",
-                        "Open-Meteo rate limit reached (429 Too Many Requests). Please wait a few seconds and try again.",
+                        "Open-Meteo rate limit reached (429 Too Many Requests). Please wait a moment and try again.",
                         status_code=429,
                     )
                 resp.raise_for_status()
