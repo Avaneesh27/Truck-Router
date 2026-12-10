@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { MapPin, Loader2, X } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import { fetchPlaceSuggestions } from "../api";
 import type { PlaceSuggestion } from "../types";
 
 interface PlaceInputProps {
   id: string;
-  label: string;
+  ariaLabel: string;
   placeholder: string;
   value: PlaceSuggestion | null;
   onChange: (place: PlaceSuggestion | null) => void;
@@ -14,7 +14,7 @@ interface PlaceInputProps {
 
 export function PlaceInput({
   id,
-  label,
+  ariaLabel,
   placeholder,
   value,
   onChange,
@@ -86,68 +86,63 @@ export function PlaceInput({
   };
 
   return (
-    <div className="field-group" ref={containerRef}>
-      <label htmlFor={id} className="field-label">
-        {label}
-      </label>
-      <div className="autocomplete-wrap">
-        <MapPin className="input-icon" size={16} />
-        <input
-          id={id}
-          type="text"
-          className="text-input has-icon"
-          placeholder={placeholder}
-          value={query}
-          autoComplete="off"
-          onChange={(e) => {
-            setQuery(e.target.value);
-            onTextChange?.(e.target.value);
-            if (value) onChange(null);
+    <div className="autocomplete-wrap" ref={containerRef}>
+      <input
+        id={id}
+        type="text"
+        aria-label={ariaLabel}
+        className="text-input compact-place"
+        placeholder={placeholder}
+        value={query}
+        autoComplete="off"
+        onChange={(e) => {
+          setQuery(e.target.value);
+          onTextChange?.(e.target.value);
+          if (value) onChange(null);
+        }}
+        onFocus={() => {
+          if (suggestions.length > 0) setOpen(true);
+        }}
+      />
+      {loading && <Loader2 className="input-spinner spin" size={15} />}
+      {!loading && query && (
+        <button
+          type="button"
+          className="clear-btn"
+          aria-label={`Clear ${ariaLabel}`}
+          onClick={() => {
+            setQuery("");
+            onTextChange?.("");
+            onChange(null);
+            setSuggestions([]);
+            setOpen(false);
           }}
-          onFocus={() => {
-            if (suggestions.length > 0) setOpen(true);
-          }}
-        />
-        {loading && <Loader2 className="input-spinner spin" size={15} />}
-        {!loading && query && (
-          <button
-            type="button"
-            className="clear-btn"
-            aria-label={`Clear ${label}`}
-            onClick={() => {
-              setQuery("");
-              onTextChange?.("");
-              onChange(null);
-              setSuggestions([]);
-              setOpen(false);
-            }}
-          >
-            <X size={14} />
-          </button>
-        )}
+        >
+          <X size={14} />
+        </button>
+      )}
 
-        {open && (
-          <ul className="suggestions-list" role="listbox">
-            {suggestions.length === 0 ? (
-              <li className="suggestion-empty">
-                {error ? error : "No matching places found"}
+      {open && (
+        <ul className="suggestions-list" role="listbox">
+          {suggestions.length === 0 ? (
+            <li className="suggestion-empty">
+              {error ? error : "No matching cities or addresses found"}
+            </li>
+          ) : (
+            suggestions.map((s) => (
+              <li key={`${s.lat}-${s.lon}-${s.label}`}>
+                <button
+                  type="button"
+                  className="suggestion-item"
+                  onClick={() => handleSelect(s)}
+                >
+                  {s.label}
+                </button>
               </li>
-            ) : (
-              suggestions.map((s) => (
-                <li key={`${s.lat}-${s.lon}-${s.label}`}>
-                  <button
-                    type="button"
-                    className="suggestion-item"
-                    onClick={() => handleSelect(s)}
-                  >
-                    {s.label}
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
-        )}
-      </div>
+            ))
+          )}
+        </ul>
+      )}
     </div>
   );
 }

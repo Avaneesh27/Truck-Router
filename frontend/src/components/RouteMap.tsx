@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Pause, Play } from "lucide-react";
+import { Layers, Pause, Play } from "lucide-react";
 import {
   RISK_HEX,
   RISK_META,
@@ -27,12 +27,15 @@ interface RouteMapProps {
   distanceUnit: DistanceUnit;
   heatmapHour: number;
   isPlaying: boolean;
+  showHeatmap: boolean;
+  onToggleHeatmap: () => void;
   onSelectRoute: (routeId: string) => void;
   onHourChange: (hour: number) => void;
   onTogglePlay: () => void;
 }
 
 const BASEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
+const SLIDER_TICKS = [0, 12, 24, 36, 48] as const;
 
 function buildHeatmapColorExpr(hour: number): maplibregl.ExpressionSpecification {
   return [
@@ -84,6 +87,8 @@ export function RouteMap({
   distanceUnit,
   heatmapHour,
   isPlaying,
+  showHeatmap,
+  onToggleHeatmap,
   onSelectRoute,
   onHourChange,
   onTogglePlay,
@@ -104,12 +109,14 @@ export function RouteMap({
     if (!plan) return "";
     const base = new Date(plan.departure_utc);
     const target = new Date(base.getTime() + heatmapHour * 3600 * 1000);
-    return target.toLocaleString(undefined, {
+    return target.toLocaleString("en-GB", {
       timeZone: plan.origin.timezone,
-      month: "short",
+      weekday: "short",
       day: "numeric",
-      hour: "2-digit",
+      month: "short",
+      hour: "numeric",
       minute: "2-digit",
+      hour12: true,
     });
   }, [plan, heatmapHour]);
 
@@ -126,31 +133,42 @@ export function RouteMap({
     map.addControl(new maplibregl.NavigationControl(), "top-right");
 
     map.on("load", () => {
+      // Place heatmap below roads and labels
+      const styleLayers = map.getStyle().layers ?? [];
+      const firstRoadOrLabel = styleLayers.find(
+        (l) =>
+          l.type === "symbol" ||
+          /road|highway|street|bridge|tunnel|rail|transportation/i.test(l.id)
+      );
+
       map.addSource("heatmap-src", {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
       });
-      map.addLayer({
-        id: "weather-heatmap-circles",
-        type: "circle",
-        source: "heatmap-src",
-        paint: {
-          "circle-radius": [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            3,
-            18,
-            6,
-            30,
-            9,
-            46,
-          ],
-          "circle-blur": 1,
-          "circle-opacity": 0.42,
-          "circle-color": buildHeatmapColorExpr(0),
+      map.addLayer(
+        {
+          id: "weather-heatmap-circles",
+          type: "circle",
+          source: "heatmap-src",
+          paint: {
+            "circle-radius": [
+              "interpolate",
+              ["linear"],
+              ["zoom"],
+              3,
+              18,
+              6,
+              30,
+              9,
+              46,
+            ],
+            "circle-blur": 1,
+            "circle-opacity": 0.35,
+            "circle-color": buildHeatmapColorExpr(0),
+          },
         },
-      });
+        firstRoadOrLabel?.id
+      );
 
       map.addSource("routes-src", {
         type: "geojson",
@@ -202,12 +220,7 @@ export function RouteMap({
         type: "circle",
         source: "checkpoints-src",
         paint: {
-          "circle-radius": [
-            "case",
-            ["==", ["get", "is_highlighted"], true],
-            7,
-            4.5,
-          ],
+          "circle-radius": 5.5,
           "circle-color": [
             "match",
             ["get", "risk_level"],
@@ -224,13 +237,8 @@ export function RouteMap({
             "#64748b",
           ],
           "circle-stroke-color": "#ffffff",
-          "circle-stroke-width": 1.8,
-          "circle-opacity": [
-            "case",
-            ["==", ["get", "is_highlighted"], true],
-            1.0,
-            0.55,
-          ],
+          "circle-stroke-width": 1.6,
+          "circle-opacity": 1.0,
         },
       });
 
@@ -334,8 +342,8 @@ export function RouteMap({
 
     const isDesktop = window.innerWidth > 768;
     const padding = isDesktop
-      ? { top: 64, bottom: 110, left: 430, right: 64 }
-      : { top: 210, bottom: 210, left: 40, right: 40 };
+      ? { top: 72, bottom: 110, left: 420, right: 64 }
+      : { top: 200, bottom: 210, left: 40, right: 40 };
 
     if (origin && destination) {
       const bounds = new maplibregl.LngLatBounds()
@@ -349,7 +357,7 @@ export function RouteMap({
     }
   }, [origin, destination]);
 
-  // Update GeoJSON sources when plan or selected route changes
+  // Update GeoJSON sources when plan or selected route changes (checkpoints on selected route only)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -383,7 +391,8 @@ export function RouteMap({
         })),
       });
 
-      const cpFeatures = plan.routes.flatMap((r) =>
+      const selectedRoute = plan.routes.find((r) => r.route_id === activeId);
+      const cpFeatures = (selectedRoute ? [selectedRoute] : []).flatMap((r) =>
         r.checkpoints.map((cp) => ({
           type: "Feature" as const,
           geometry: {
@@ -393,7 +402,6 @@ export function RouteMap({
           properties: {
             route_id: r.route_id,
             route_name: r.name,
-            is_highlighted: r.route_id === activeId,
             mile_marker: cp.mile_marker,
             eta_local: cp.eta_local,
             wind_mph: cp.wind_mph,
@@ -431,8 +439,8 @@ export function RouteMap({
       if (!bounds.isEmpty()) {
         const isDesktop = window.innerWidth > 768;
         const padding = isDesktop
-          ? { top: 64, bottom: 115, left: 430, right: 64 }
-          : { top: 220, bottom: 230, left: 36, right: 36 };
+          ? { top: 72, bottom: 115, left: 420, right: 64 }
+          : { top: 180, bottom: 260, left: 32, right: 32 };
         map.fitBounds(bounds, { padding, duration: 550 });
       }
     };
@@ -450,17 +458,44 @@ export function RouteMap({
     }
   }, [heatmapHour]);
 
+  // Toggle heatmap visibility
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReadyRef.current) return;
+    if (map.getLayer("weather-heatmap-circles")) {
+      map.setLayoutProperty(
+        "weather-heatmap-circles",
+        "visibility",
+        showHeatmap ? "visible" : "none"
+      );
+    }
+  }, [showHeatmap]);
+
   return (
     <div className="map-wrapper">
       <div ref={mapContainerRef} className="map-canvas" />
 
-      <div className="legend-pill" aria-label="Risk level legend">
-        {([0, 1, 2, 3, 4] as RiskLevel[]).map((lvl) => (
-          <span key={lvl} className="legend-item">
-            <span className="legend-dot" style={{ backgroundColor: RISK_HEX[lvl] }} />
-            <span>{RISK_META[lvl].label}</span>
-          </span>
-        ))}
+      <div className="top-right-bar">
+        <div className="legend-pill" aria-label="Risk level legend">
+          {([0, 1, 2, 3, 4] as RiskLevel[]).map((lvl) => (
+            <span key={lvl} className="legend-item">
+              <span className="legend-dot" style={{ backgroundColor: RISK_HEX[lvl] }} />
+              <span>{RISK_META[lvl].label}</span>
+            </span>
+          ))}
+        </div>
+
+        {plan && (
+          <button
+            type="button"
+            className={`heatmap-toggle-btn ${showHeatmap ? "active" : ""}`}
+            onClick={onToggleHeatmap}
+            aria-pressed={showHeatmap}
+          >
+            <Layers size={14} />
+            Heatmap: {showHeatmap ? "On" : "Off"}
+          </button>
+        )}
       </div>
 
       {plan && (
@@ -471,14 +506,12 @@ export function RouteMap({
             onClick={onTogglePlay}
             aria-label={isPlaying ? "Pause forecast animation" : "Play forecast animation"}
           >
-            {isPlaying ? <Pause size={16} /> : <Play size={16} />}
+            {isPlaying ? <Pause size={15} /> : <Play size={15} />}
           </button>
           <div className="slider-meta">
             <div className="slider-labels">
-              <strong>Corridor Weather Forecast</strong>
-              <span>
-                +{heatmapHour}h ({forecastTimeLabel} {plan.origin.timezone})
-              </span>
+              <span className="slider-offset">+{heatmapHour} h</span>
+              <span className="slider-datetime">{forecastTimeLabel}</span>
             </div>
             <input
               type="range"
@@ -490,6 +523,11 @@ export function RouteMap({
               aria-label="Forecast hour slider (0 to 48 hours after departure)"
               className="hour-slider"
             />
+            <div className="slider-ticks" aria-hidden="true">
+              {SLIDER_TICKS.map((t) => (
+                <span key={t}>+{t}h</span>
+              ))}
+            </div>
           </div>
         </div>
       )}

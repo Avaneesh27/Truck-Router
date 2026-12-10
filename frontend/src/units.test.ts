@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  computeRiskShares,
+  formatArrivalShort,
   formatDistance,
   formatPrecip,
   formatWind,
@@ -38,4 +40,27 @@ test("display formatters switch units correctly", () => {
 
   assert.equal(formatPrecip(0.5, "mi"), "0.50 in/hr");
   assert.equal(formatPrecip(0.5, "km"), "12.7 mm/hr");
+});
+
+test("computeRiskShares distributes half-neighbor miles across levels", () => {
+  const shares = computeRiskShares([
+    { mile_marker: 0, risk_level: 0 },
+    { mile_marker: 25, risk_level: 1 },
+    { mile_marker: 50, risk_level: 3 },
+  ]);
+  assert.equal(shares.length, 3);
+  assert.equal(shares[0].miles, 12.5);
+  assert.equal(shares[1].miles, 25);
+  assert.equal(shares[2].miles, 12.5);
+  const totalPct = shares.reduce((acc, s) => acc + s.percent, 0);
+  assert.ok(Math.abs(totalPct - 100) < 1e-6);
+});
+
+test("formatArrivalShort formats in origin timezone", () => {
+  const formatted = formatArrivalShort(
+    "2026-12-11T00:00:00Z",
+    12 * 3600 + 38 * 60,
+    "America/Chicago"
+  );
+  assert.match(formatted, /^Fri, 11 Dec, 6:38 AM$/);
 });

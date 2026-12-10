@@ -52,3 +52,67 @@ export const INTERVAL_OPTIONS: {
   { miles: 25, miLabel: "25 mi", kmLabel: "40 km" },
   { miles: 50, miLabel: "50 mi", kmLabel: "80 km" },
 ];
+
+export function formatArrivalShort(
+  departureUtcIso: string,
+  durationSeconds: number,
+  timeZone: string
+): string {
+  const arrival = new Date(
+    new Date(departureUtcIso).getTime() + durationSeconds * 1000
+  );
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(arrival);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  const dayPeriod = get("dayPeriod").toUpperCase();
+  return `${get("weekday")}, ${get("day")} ${get("month")}, ${get("hour")}:${get("minute")} ${dayPeriod}`;
+}
+
+export interface RiskShareSegment {
+  level: 0 | 1 | 2 | 3 | 4;
+  miles: number;
+  percent: number;
+}
+
+export function computeRiskShares(
+  checkpoints: { mile_marker: number; risk_level: 0 | 1 | 2 | 3 | 4 }[]
+): RiskShareSegment[] {
+  const totals: Record<0 | 1 | 2 | 3 | 4, number> = {
+    0: 0,
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+  };
+  const n = checkpoints.length;
+  if (n === 0) return [];
+
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    let w = 0;
+    if (n === 1) w = 1;
+    else if (i === 0) w = (checkpoints[1].mile_marker - checkpoints[0].mile_marker) / 2;
+    else if (i === n - 1)
+      w = (checkpoints[n - 1].mile_marker - checkpoints[n - 2].mile_marker) / 2;
+    else w = (checkpoints[i + 1].mile_marker - checkpoints[i - 1].mile_marker) / 2;
+    const clamped = Math.max(0, w);
+    totals[checkpoints[i].risk_level] += clamped;
+    sum += clamped;
+  }
+
+  if (sum <= 0) return [];
+  return ([0, 1, 2, 3, 4] as const)
+    .map((level) => ({
+      level,
+      miles: Math.round(totals[level] * 10) / 10,
+      percent: (totals[level] / sum) * 100,
+    }))
+    .filter((seg) => seg.percent > 0);
+}
