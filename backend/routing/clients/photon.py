@@ -6,6 +6,7 @@ import httpx
 from .base import ExternalAPIError, PlaceSuggestion
 
 USER_AGENT = "WeatherAwareTruckRouter/1.0"
+DISALLOWED_PLACE_TYPES = {"country", "state", "region", "continent", "ocean", "sea"}
 
 
 class PhotonGeocodingClient:
@@ -44,6 +45,10 @@ class PhotonGeocodingClient:
             if len(coords) < 2:
                 continue
 
+            place_type = str(props.get("type") or props.get("osm_value") or "").lower()
+            if place_type in DISALLOWED_PLACE_TYPES:
+                continue
+
             lon, lat = float(coords[0]), float(coords[1])
             parts = [
                 props.get("name"),
@@ -62,6 +67,7 @@ class PhotonGeocodingClient:
                     lat=lat,
                     lon=lon,
                     country_code=str(props.get("countrycode") or ""),
+                    place_type=place_type,
                 )
             )
 

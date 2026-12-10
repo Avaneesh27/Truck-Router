@@ -22,6 +22,7 @@ class PlaceSuggestion:
     lat: float
     lon: float
     country_code: str = ""
+    place_type: str = ""
 
 
 @dataclass(frozen=True)

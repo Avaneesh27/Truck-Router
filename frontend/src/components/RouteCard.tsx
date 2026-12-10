@@ -1,11 +1,13 @@
 import { Award, Clock, MapPin, ShieldAlert } from "lucide-react";
 import type { RouteOption } from "../types";
+import { formatDistance, type DistanceUnit } from "../units";
 
 interface RouteCardProps {
   route: RouteOption;
   rank: number;
   isRecommended: boolean;
   isSelected: boolean;
+  distanceUnit: DistanceUnit;
   onSelect: () => void;
 }
 
@@ -20,6 +22,7 @@ export function RouteCard({
   rank,
   isRecommended,
   isSelected,
+  distanceUnit,
   onSelect,
 }: RouteCardProps) {
   return (
@@ -46,7 +49,9 @@ export function RouteCard({
       <div className="route-stats-grid">
         <div className="stat-item">
           <span className="stat-label">Distance</span>
-          <span className="stat-value">{route.distance_miles.toFixed(1)} mi</span>
+          <span className="stat-value">
+            {formatDistance(route.distance_miles, distanceUnit)}
+          </span>
         </div>
         <div className="stat-item">
           <span className="stat-label">
@@ -70,13 +75,13 @@ export function RouteCard({
 
       <div className="risk-miles-row">
         <span className={`risk-chip ${route.no_travel_miles > 0 ? "lvl-4" : "muted"}`}>
-          No Travel: {route.no_travel_miles.toFixed(1)} mi
+          No Travel: {formatDistance(route.no_travel_miles, distanceUnit)}
         </span>
         <span className={`risk-chip ${route.severe_miles > 0 ? "lvl-3" : "muted"}`}>
-          Severe: {route.severe_miles.toFixed(1)} mi
+          Severe: {formatDistance(route.severe_miles, distanceUnit)}
         </span>
         <span className={`risk-chip ${route.high_miles > 0 ? "lvl-2" : "muted"}`}>
-          High: {route.high_miles.toFixed(1)} mi
+          High: {formatDistance(route.high_miles, distanceUnit)}
         </span>
       </div>
     </button>

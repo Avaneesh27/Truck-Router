@@ -2,16 +2,32 @@ import { useEffect, useMemo, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { Pause, Play } from "lucide-react";
+import {
+  RISK_HEX,
+  RISK_META,
+  type PlaceSuggestion,
+  type RiskLevel,
+  type TripPlanResponse,
+} from "../types";
+import {
+  formatDistance,
+  formatPrecip,
+  formatWind,
+  type DistanceUnit,
+} from "../units";
 
 maplibregl.setWorkerUrl(workerUrl);
-import { Pause, Play } from "lucide-react";
-import { RISK_HEX, RISK_META, type RiskLevel, type TripPlanResponse } from "../types";
 
 interface RouteMapProps {
+  origin: PlaceSuggestion | null;
+  destination: PlaceSuggestion | null;
   plan: TripPlanResponse | null;
   selectedRouteId: string | null;
+  distanceUnit: DistanceUnit;
   heatmapHour: number;
   isPlaying: boolean;
+  onSelectRoute: (routeId: string) => void;
   onHourChange: (hour: number) => void;
   onTogglePlay: () => void;
 }
@@ -44,18 +60,45 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function createRedPinElement(roleLabel: string): HTMLDivElement {
+  const wrapper = document.createElement("div");
+  wrapper.className = "red-pin-marker";
+  wrapper.setAttribute("aria-label", roleLabel);
+  wrapper.innerHTML = `
+    <div class="red-pin-drop">
+      <svg width="28" height="38" viewBox="0 0 28 38" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M14 0C6.268 0 0 6.268 0 14C0 24.5 14 38 14 38C14 38 28 24.5 28 14C28 6.268 21.732 0 14 0Z" fill="#dc2626"/>
+        <path d="M14 1C6.82 1 1 6.82 1 14C1 23.4 12.6 35.4 14 36.8C15.4 35.4 27 23.4 27 14C27 6.82 21.18 1 14 1Z" stroke="#991b1b" stroke-width="1.2"/>
+        <circle cx="14" cy="14" r="5.5" fill="#ffffff"/>
+      </svg>
+    </div>
+  `;
+  return wrapper;
+}
+
 export function RouteMap({
+  origin,
+  destination,
   plan,
   selectedRouteId,
+  distanceUnit,
   heatmapHour,
   isPlaying,
+  onSelectRoute,
   onHourChange,
   onTogglePlay,
 }: RouteMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
+  const originMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const destMarkerRef = useRef<maplibregl.Marker | null>(null);
   const mapReadyRef = useRef(false);
+  const distanceUnitRef = useRef<DistanceUnit>(distanceUnit);
+  const onSelectRouteRef = useRef(onSelectRoute);
+
+  distanceUnitRef.current = distanceUnit;
+  onSelectRouteRef.current = onSelectRoute;
 
   const forecastTimeLabel = useMemo(() => {
     if (!plan) return "";
@@ -121,9 +164,8 @@ export function RouteMap({
         layout: { "line-join": "round", "line-cap": "round" },
         paint: {
           "line-color": "#64748b",
-          "line-width": 4,
-          "line-opacity": 0.65,
-          "line-dasharray": [2, 1.5],
+          "line-width": 4.5,
+          "line-opacity": 0.72,
         },
       });
       map.addLayer({
@@ -134,8 +176,8 @@ export function RouteMap({
         layout: { "line-join": "round", "line-cap": "round" },
         paint: {
           "line-color": "#ffffff",
-          "line-width": 8,
-          "line-opacity": 0.9,
+          "line-width": 9,
+          "line-opacity": 0.95,
         },
       });
       map.addLayer({
@@ -146,8 +188,8 @@ export function RouteMap({
         layout: { "line-join": "round", "line-cap": "round" },
         paint: {
           "line-color": "#2563eb",
-          "line-width": 5,
-          "line-opacity": 0.95,
+          "line-width": 6,
+          "line-opacity": 0.98,
         },
       });
 
@@ -192,6 +234,20 @@ export function RouteMap({
         },
       });
 
+      map.on("mouseenter", "routes-alt", () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", "routes-alt", () => {
+        map.getCanvas().style.cursor = "";
+      });
+      map.on("click", "routes-alt", (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const rid = feat?.properties?.route_id;
+        if (typeof rid === "string") {
+          onSelectRouteRef.current(rid);
+        }
+      });
+
       map.on("mouseenter", "checkpoints-layer", () => {
         map.getCanvas().style.cursor = "pointer";
       });
@@ -206,11 +262,12 @@ export function RouteMap({
         const coords = feat.geometry.coordinates as [number, number];
         const lvl = Number(p.risk_level) as RiskLevel;
         const meta = RISK_META[lvl] ?? RISK_META[0];
+        const unit = distanceUnitRef.current;
 
         const html = `
           <div class="cp-popup">
             <div class="cp-popup-header">
-              <strong>Mile ${Number(p.mile_marker).toFixed(1)}</strong>
+              <strong>${escapeHtml(formatDistance(Number(p.mile_marker), unit))}</strong>
               <span class="cp-badge" style="color:${meta.color};background:${meta.bg};border:1px solid ${meta.border};">
                 ${lvl} ${escapeHtml(String(p.risk_label))}
               </span>
@@ -218,10 +275,10 @@ export function RouteMap({
             <div class="cp-meta">${escapeHtml(String(p.route_name))}</div>
             <div class="cp-grid">
               <div><span>Local ETA</span><strong>${escapeHtml(String(p.eta_local))}</strong></div>
-              <div><span>Wind</span><strong>${Number(p.wind_mph).toFixed(1)} mph</strong></div>
-              <div><span>Gusts</span><strong>${Number(p.gusts_mph).toFixed(1)} mph</strong></div>
-              <div><span>Rain</span><strong>${Number(p.rain_in_hr).toFixed(2)} in/hr</strong></div>
-              <div><span>Snow</span><strong>${Number(p.snow_in_hr).toFixed(2)} in/hr</strong></div>
+              <div><span>Wind</span><strong>${escapeHtml(formatWind(Number(p.wind_mph), unit))}</strong></div>
+              <div><span>Gusts</span><strong>${escapeHtml(formatWind(Number(p.gusts_mph), unit))}</strong></div>
+              <div><span>Rain</span><strong>${escapeHtml(formatPrecip(Number(p.rain_in_hr), unit))}</strong></div>
+              <div><span>Snow</span><strong>${escapeHtml(formatPrecip(Number(p.snow_in_hr), unit))}</strong></div>
             </div>
             <div class="cp-rule">Rule: ${escapeHtml(String(p.rule))}</div>
           </div>
@@ -239,6 +296,8 @@ export function RouteMap({
 
     mapRef.current = map;
     return () => {
+      originMarkerRef.current?.remove();
+      destMarkerRef.current?.remove();
       popupRef.current?.remove();
       map.remove();
       mapRef.current = null;
@@ -246,7 +305,51 @@ export function RouteMap({
     };
   }, []);
 
-  // Update GeoJSON sources when plan or selected route changes (never recreating the map/layers)
+  // Drop animated red pins and pan/fit map when origin or destination is selected
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    originMarkerRef.current?.remove();
+    originMarkerRef.current = null;
+    if (origin) {
+      originMarkerRef.current = new maplibregl.Marker({
+        element: createRedPinElement(`Origin: ${origin.label}`),
+        anchor: "bottom",
+      })
+        .setLngLat([origin.lon, origin.lat])
+        .addTo(map);
+    }
+
+    destMarkerRef.current?.remove();
+    destMarkerRef.current = null;
+    if (destination) {
+      destMarkerRef.current = new maplibregl.Marker({
+        element: createRedPinElement(`Destination: ${destination.label}`),
+        anchor: "bottom",
+      })
+        .setLngLat([destination.lon, destination.lat])
+        .addTo(map);
+    }
+
+    const isDesktop = window.innerWidth > 768;
+    const padding = isDesktop
+      ? { top: 64, bottom: 110, left: 430, right: 64 }
+      : { top: 210, bottom: 210, left: 40, right: 40 };
+
+    if (origin && destination) {
+      const bounds = new maplibregl.LngLatBounds()
+        .extend([origin.lon, origin.lat])
+        .extend([destination.lon, destination.lat]);
+      map.fitBounds(bounds, { padding, maxZoom: 11, duration: 700 });
+    } else if (origin) {
+      map.flyTo({ center: [origin.lon, origin.lat], zoom: 9, duration: 650 });
+    } else if (destination) {
+      map.flyTo({ center: [destination.lon, destination.lat], zoom: 9, duration: 650 });
+    }
+  }, [origin, destination]);
+
+  // Update GeoJSON sources when plan or selected route changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -326,7 +429,11 @@ export function RouteMap({
         }
       }
       if (!bounds.isEmpty()) {
-        map.fitBounds(bounds, { padding: { top: 48, bottom: 130, left: 48, right: 48 }, duration: 500 });
+        const isDesktop = window.innerWidth > 768;
+        const padding = isDesktop
+          ? { top: 64, bottom: 115, left: 430, right: 64 }
+          : { top: 220, bottom: 230, left: 36, right: 36 };
+        map.fitBounds(bounds, { padding, duration: 550 });
       }
     };
 

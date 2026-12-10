@@ -72,7 +72,7 @@ class OpenMeteoClient:
         raise ExternalAPIError("Open-Meteo", f"Weather request failed: {last_exc}")
 
     def get_timezone(self, lat: float, lon: float) -> tuple[str, int]:
-        key = f"om:tz:{lat:.2f}:{lon:.2f}"
+        key = f"om:tz:{lat:.1f}:{lon:.1f}"
         cached = cache.get(key)
         if cached is not None:
             return cached
@@ -91,7 +91,7 @@ class OpenMeteoClient:
         tz_name = str(item.get("timezone") or "UTC")
         offset_sec = int(item.get("utc_offset_seconds") or 0)
         result = (tz_name, offset_sec)
-        cache.set(key, result, CACHE_TTL_SECONDS)
+        cache.set(key, result, 24 * 60 * 60)
         return result
 
     def get_hourly_forecasts(
@@ -106,7 +106,7 @@ class OpenMeteoClient:
         uncached_indices: list[int] = []
 
         for idx, (lat, lon) in enumerate(coords):
-            key = f"om:fc:{forecast_days}:{lat:.2f}:{lon:.2f}"
+            key = f"om:fc:{forecast_days}:{lat:.1f}:{lon:.1f}"
             cached = cache.get(key)
             if cached is not None:
                 results[idx] = cached
@@ -170,7 +170,7 @@ class OpenMeteoClient:
 
                         series = WeatherForecastSeries(lat=lat, lon=lon, hourly=points)
                         results[idx] = series
-                        key = f"om:fc:{forecast_days}:{lat:.2f}:{lon:.2f}"
+                        key = f"om:fc:{forecast_days}:{lat:.1f}:{lon:.1f}"
                         cache.set(key, series, CACHE_TTL_SECONDS)
 
         return [results[i] for i in range(len(coords))]

@@ -73,7 +73,7 @@ def build_heatmap_geojson(
     features: list[dict[str, Any]] = []
 
     for lat, lon in points:
-        series = series_by_coord.get((round(lat, 2), round(lon, 2)))
+        series = series_by_coord.get((round(lat, 1), round(lon, 1)))
         if series is None:
             continue
         by_time: dict[datetime, HourlyWeatherPoint] = {

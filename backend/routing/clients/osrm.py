@@ -28,15 +28,19 @@ def _sample_points(coords: list[tuple[float, float]], count: int = 20) -> list[t
     return [coords[round(i * step)] for i in range(count)]
 
 
-def _is_near_duplicate(candidate: RawRoute, existing: list[RawRoute]) -> bool:
-    cand_pts = _sample_points(candidate.coordinates, 20)
+def _is_near_duplicate(
+    candidate: RawRoute,
+    existing: list[RawRoute],
+    overlap_threshold: float = 0.70,
+) -> bool:
+    cand_pts = _sample_points(candidate.coordinates, 25)
     for other in existing:
-        other_pts = _sample_points(other.coordinates, 30)
+        other_pts = _sample_points(other.coordinates, 40)
         close_count = 0
         for clat, clon in cand_pts:
             if any(_haversine_miles(clat, clon, olat, olon) < 3.0 for olat, olon in other_pts):
                 close_count += 1
-        if close_count / max(1, len(cand_pts)) >= 0.80:
+        if close_count / max(1, len(cand_pts)) >= overlap_threshold:
             return True
     return False
 
@@ -152,20 +156,22 @@ class OsrmRoutingClient:
                 raise ExternalAPIError("OSRM", "No routes found between origin and destination", 404)
 
             fastest_duration = min(float(r["duration"]) for r in primary_raw)
+            fastest_distance = min(float(r["distance"]) for r in primary_raw)
             max_duration = fastest_duration * 1.4
+            max_distance = fastest_distance * 1.25
 
             accepted: list[RawRoute] = []
-            for idx, raw in enumerate(primary_raw):
+            for raw in primary_raw:
                 if float(raw["duration"]) > max_duration:
                     continue
                 parsed = self._parse_route(raw, f"route-{len(accepted) + 1}", f"Route {len(accepted) + 1}")
-                if not _is_near_duplicate(parsed, accepted):
+                if not _is_near_duplicate(parsed, accepted, overlap_threshold=0.80):
                     accepted.append(parsed)
                 if len(accepted) == 3:
                     break
 
             if len(accepted) < 3:
-                for frac in (0.12, -0.12, 0.22, -0.22):
+                for frac in (0.08, -0.08):
                     if len(accepted) >= 3:
                         break
                     via = _offset_midpoint(origin, destination, frac)
@@ -174,22 +180,22 @@ class OsrmRoutingClient:
                     except ExternalAPIError:
                         continue
                     for raw in via_raw:
-                        if float(raw["duration"]) > max_duration:
+                        if float(raw["duration"]) > max_duration or float(raw["distance"]) > max_distance:
                             continue
                         parsed = self._parse_route(
                             raw,
                             f"route-{len(accepted) + 1}",
                             f"Route {len(accepted) + 1}",
                         )
-                        if not _is_near_duplicate(parsed, accepted):
+                        if not _is_near_duplicate(parsed, accepted, overlap_threshold=0.65):
                             accepted.append(parsed)
                             break
 
         notice: str | None = None
         if len(accepted) < 3:
             notice = (
-                f"Found {len(accepted)} distinct route(s) within 1.4x of the fastest travel time; "
-                "additional alternatives were either duplicates or exceeded the 1.4x detour limit."
+                f"Showing {len(accepted)} sensible route(s) within 1.4x travel time and 1.25x distance; "
+                "additional alternatives were duplicates or excessive detours."
             )
 
         return accepted, notice

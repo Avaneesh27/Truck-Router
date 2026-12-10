@@ -40,6 +40,7 @@ class GeocodeView(APIView):
                         "lat": s.lat,
                         "lon": s.lon,
                         "country_code": s.country_code,
+                        "place_type": s.place_type,
                     }
                     for s in suggestions
                 ]

@@ -47,12 +47,57 @@ class TripPlanRequest:
     interval_miles: int
 
 
-def _downsample_coords(coords: list[tuple[float, float]], max_points: int = 450) -> list[list[float]]:
+def _perpendicular_distance(
+    pt: tuple[float, float],
+    start: tuple[float, float],
+    end: tuple[float, float],
+) -> float:
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    if dx == 0.0 and dy == 0.0:
+        return ((pt[0] - start[0]) ** 2 + (pt[1] - start[1]) ** 2) ** 0.5
+    num = abs(dy * pt[0] - dx * pt[1] + end[0] * start[1] - end[1] * start[0])
+    den = (dx * dx + dy * dy) ** 0.5
+    return num / den
+
+
+def _douglas_peucker(
+    coords: list[tuple[float, float]],
+    tolerance: float = 0.00012,
+) -> list[tuple[float, float]]:
+    if len(coords) <= 2:
+        return coords
+    stack: list[tuple[int, int]] = [(0, len(coords) - 1)]
+    keep = [False] * len(coords)
+    keep[0] = True
+    keep[-1] = True
+
+    while stack:
+        start_idx, end_idx = stack.pop()
+        max_dist = 0.0
+        index = start_idx
+        for i in range(start_idx + 1, end_idx):
+            dist = _perpendicular_distance(coords[i], coords[start_idx], coords[end_idx])
+            if dist > max_dist:
+                max_dist = dist
+                index = i
+        if max_dist > tolerance:
+            keep[index] = True
+            if index - start_idx > 1:
+                stack.append((start_idx, index))
+            if end_idx - index > 1:
+                stack.append((index, end_idx))
+
+    return [pt for pt, k in zip(coords, keep) if k]
+
+
+def _downsample_coords(coords: list[tuple[float, float]], max_points: int = 3000) -> list[list[float]]:
     if len(coords) <= max_points:
         return [[lon, lat] for lat, lon in coords]
-    step = (len(coords) - 1) / (max_points - 1)
-    sampled = [coords[round(i * step)] for i in range(max_points - 1)] + [coords[-1]]
-    return [[lon, lat] for lat, lon in sampled]
+    simplified = _douglas_peucker(coords, tolerance=0.00012)
+    if len(simplified) > max_points:
+        simplified = _douglas_peucker(coords, tolerance=0.0003)
+    return [[lon, lat] for lat, lon in simplified]
 
 
 def _pick_weather_at_eta(
@@ -128,19 +173,19 @@ def build_trip_plan(
         cps = build_route_checkpoints(route, req.interval_miles, departure_utc)
         route_checkpoints[route.route_id] = cps
         for cp in cps:
-            key = (round(cp.lat, 2), round(cp.lon, 2))
+            key = (round(cp.lat, 1), round(cp.lon, 1))
             all_coords_rounded.setdefault(key, (cp.lat, cp.lon))
 
     heatmap_points = sample_corridor_points(raw_routes)
     for lat, lon in heatmap_points:
-        key = (round(lat, 2), round(lon, 2))
+        key = (round(lat, 1), round(lon, 1))
         all_coords_rounded.setdefault(key, (lat, lon))
 
     # Validate forecast horizon before or after fetching (fetch 7 days and check ETA)
     unique_coords = list(all_coords_rounded.values())
     forecasts = w_client.get_hourly_forecasts(unique_coords, forecast_days=7)
     series_by_coord: dict[tuple[float, float], WeatherForecastSeries] = {
-        (round(lat, 2), round(lon, 2)): fc
+        (round(lat, 1), round(lon, 1)): fc
         for (lat, lon), fc in zip(unique_coords, forecasts)
     }
 
@@ -153,7 +198,7 @@ def build_trip_plan(
         cp_levels: list[tuple[float, RiskLevel]] = []
 
         for cp in cps:
-            fc = series_by_coord[(round(cp.lat, 2), round(cp.lon, 2))]
+            fc = series_by_coord[(round(cp.lat, 1), round(cp.lon, 1))]
             wind_mph, gusts_mph, rain_in_hr, snow_in_hr = _pick_weather_at_eta(fc, cp.eta_utc)
             risk = classify_checkpoint_weather(
                 wind_mph=wind_mph,
