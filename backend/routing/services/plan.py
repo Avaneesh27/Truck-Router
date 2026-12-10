@@ -1,6 +1,7 @@
 """Trip planning orchestration service supporting any past, forecast, or climatology date."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
@@ -267,13 +268,19 @@ def build_trip_plan(
         archive_map = _index_series_map(unique_coords, arch_list)
 
     clim_maps_by_year: dict[int, dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]]] = {}
-    for y, dates in sorted(clim_years.items()):
-        y_list = w_client.get_archive_forecasts(
-            unique_coords,
-            start_date=min(dates),
-            end_date=max(dates),
-        )
-        clim_maps_by_year[y] = _index_series_map(unique_coords, y_list)
+    if clim_years:
+        def _fetch_year(item: tuple[int, set[date]]) -> tuple[int, dict[tuple[float, float], dict[datetime, HourlyWeatherPoint]]]:
+            y, dates = item
+            y_list = w_client.get_archive_forecasts(
+                unique_coords,
+                start_date=min(dates),
+                end_date=max(dates),
+            )
+            return y, _index_series_map(unique_coords, y_list)
+
+        with ThreadPoolExecutor(max_workers=min(5, len(clim_years))) as pool:
+            for y, y_map in pool.map(_fetch_year, sorted(clim_years.items())):
+                clim_maps_by_year[y] = y_map
 
     if on_progress:
         on_progress("risk")
