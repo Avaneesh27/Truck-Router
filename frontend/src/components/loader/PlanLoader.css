@@ -1,0 +1,472 @@
+.plan-loader-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background: rgba(15, 23, 42, 0.94);
+  opacity: 1;
+  transition: opacity 450ms ease;
+  overflow: hidden;
+}
+
+.plan-loader-overlay.dissolving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.plan-loader-overlay.reduced-motion {
+  transition: opacity 180ms ease;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.plan-loader-stage-box {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 16px;
+}
+
+.loader-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.storm-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.loader-svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Storm atmosphere (radial gradients only, no CSS blur filter) */
+.storm-atmosphere {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.storm-blob {
+  position: absolute;
+  width: 360px;
+  height: 360px;
+  border-radius: 50%;
+  will-change: transform;
+}
+
+.storm-blob.blob-a {
+  top: -60px;
+  left: 15%;
+  background: radial-gradient(
+    circle,
+    rgba(59, 130, 246, 0.22) 0%,
+    rgba(30, 58, 138, 0.1) 45%,
+    rgba(15, 23, 42, 0) 72%
+  );
+  animation: blobDriftA 9s ease-in-out infinite alternate;
+}
+
+.storm-blob.blob-b {
+  bottom: -70px;
+  right: 12%;
+  background: radial-gradient(
+    circle,
+    rgba(148, 163, 184, 0.18) 0%,
+    rgba(51, 65, 85, 0.1) 45%,
+    rgba(15, 23, 42, 0) 72%
+  );
+  animation: blobDriftB 11s ease-in-out infinite alternate;
+}
+
+.radar-sweep {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 520px;
+  height: 520px;
+  margin-left: -260px;
+  margin-top: -260px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(59, 130, 246, 0.16) 0deg,
+    rgba(59, 130, 246, 0) 55deg,
+    rgba(59, 130, 246, 0) 360deg
+  );
+  animation: radarSpin 6s linear infinite;
+}
+
+/* Placeholder arcs & trucks */
+.placeholder-arcs {
+  opacity: 1;
+  transition: opacity 320ms ease;
+}
+
+.placeholder-arcs.fading-out {
+  opacity: 0;
+}
+
+.arc-path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+  animation: arcDraw 520ms ease-out both;
+}
+
+.arc-path.stage-risk {
+  stroke-opacity: 0.95;
+  transition: stroke 250ms ease, stroke-width 250ms ease;
+}
+
+.probe-dot {
+  fill: #93c5fd;
+  opacity: 0.25;
+  animation: probePulse 1.2s ease-in-out infinite;
+}
+
+.convoy-truck {
+  offset-distance: 0%;
+  offset-rotate: auto;
+  animation: driveArc 3.4s linear infinite;
+}
+
+.convoy-truck.stopped {
+  animation-play-state: paused;
+}
+
+.convoy-truck.reveal-drive {
+  animation: driveArc 1.2s ease-out forwards;
+}
+
+.hazard-blink {
+  animation: hazardBlink 0.7s steps(2, start) infinite;
+}
+
+.pin-drop {
+  animation: loaderPinDrop 420ms cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+
+/* Real routes reveal */
+.real-route-path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+  animation: arcDraw 950ms ease-out both;
+}
+
+.cp-ring-pulse {
+  animation: cpPulse 350ms ease-out forwards;
+}
+
+/* Reveal HUD & Legend */
+.reveal-hud {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 12px;
+  padding: 10px 14px;
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.reveal-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.reveal-rec-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: #2563eb;
+  color: #ffffff;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.reveal-summary-text {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.reveal-unsafe-text,
+.reveal-notice-text {
+  font-size: 0.76rem;
+  color: #cbd5e1;
+}
+
+.reveal-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reveal-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.reveal-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+/* Status / Cancel / Error / Skip */
+.loader-status-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 12px;
+  padding: 10px 16px;
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  max-width: calc(100% - 24px);
+}
+
+.loader-stage-text {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.loader-slow-text {
+  font-size: 0.76rem;
+  color: #fbbf24;
+}
+
+.loader-cancel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.loader-cancel-note {
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.loader-skip-btn {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.loader-error-card {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  width: min(420px, calc(100% - 24px));
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid #f59e0b;
+  border-radius: 12px;
+  padding: 12px 16px;
+  color: #fef3c7;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.loader-error-msg {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #f8fafc;
+}
+
+.loader-error-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.loader-btn {
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.loader-btn.primary {
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.loader-btn.secondary {
+  border: 1px solid #64748b;
+  background: transparent;
+  color: #e2e8f0;
+}
+
+.loader-btn:focus-visible,
+.loader-skip-btn:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+/* Reduced-motion progress bar */
+.reduced-progress-box {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(260px, calc(100% - 32px));
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 10px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reduced-progress-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.reduced-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #334155;
+  overflow: hidden;
+}
+
+.reduced-progress-fill {
+  height: 100%;
+  background: #3b82f6;
+}
+
+@keyframes arcDraw {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes probePulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes driveArc {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
+  }
+}
+
+@keyframes radarSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes blobDriftA {
+  from {
+    transform: translate(0, 0);
+  }
+  to {
+    transform: translate(60px, 35px);
+  }
+}
+
+@keyframes blobDriftB {
+  from {
+    transform: translate(0, 0);
+  }
+  to {
+    transform: translate(-55px, -30px);
+  }
+}
+
+@keyframes hazardBlink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.15;
+  }
+}
+
+@keyframes loaderPinDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cpPulse {
+  from {
+    opacity: 0.9;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}

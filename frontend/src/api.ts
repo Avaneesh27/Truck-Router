@@ -19,12 +19,14 @@ export async function fetchPlaceSuggestions(
 
 export async function planTrip(
   payload: TripPlanPayload,
-  onStep?: (step: PlanProgressStep) => void
+  onStep?: (step: PlanProgressStep) => void,
+  signal?: AbortSignal
 ): Promise<TripPlanResponse> {
   const res = await fetch("/api/plan?stream=1", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
 
   const contentType = res.headers.get("content-type") || "";

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { fetchPlaceSuggestions, planTrip, type PlanProgressStep } from "./api";
 import { DateTimePicker } from "./components/DateTimePicker";
+import { PlanLoader } from "./components/loader/PlanLoader";
 import { PlaceInput } from "./components/PlaceInput";
 import { RouteCard } from "./components/RouteCard";
 import { RouteMap } from "./components/RouteMap";
@@ -77,6 +78,7 @@ export function App() {
 
   const [sheetState, setSheetState] = useState<"peek" | "half" | "full">("peek");
   const dragStartYRef = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!showIntro) return;
@@ -117,8 +119,16 @@ export function App() {
     setDestinationText(originText);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCancelPlan = () => {
+    abortRef.current?.abort();
+  };
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setLoading(true);
     setProgressStep("routes");
     setError(null);
@@ -126,7 +136,7 @@ export function App() {
     try {
       let resolvedOrigin = origin;
       if (!resolvedOrigin && originText.trim().length >= 2) {
-        const matches = await fetchPlaceSuggestions(originText);
+        const matches = await fetchPlaceSuggestions(originText, controller.signal);
         if (matches.length > 0) {
           resolvedOrigin = matches[0];
           setOrigin(resolvedOrigin);
@@ -134,7 +144,7 @@ export function App() {
       }
       let resolvedDestination = destination;
       if (!resolvedDestination && destinationText.trim().length >= 2) {
-        const matches = await fetchPlaceSuggestions(destinationText);
+        const matches = await fetchPlaceSuggestions(destinationText, controller.signal);
         if (matches.length > 0) {
           resolvedDestination = matches[0];
           setDestination(resolvedDestination);
@@ -163,7 +173,8 @@ export function App() {
           load_lb: Math.max(0, Math.min(MAX_LOAD_LB, loadLb)),
           interval_miles: intervalMiles,
         },
-        (step) => setProgressStep(step)
+        (step) => setProgressStep(step),
+        controller.signal
       );
       setPlan(result);
       setSelectedRouteId(result.recommendation.recommended_route_id);
@@ -172,10 +183,15 @@ export function App() {
       setResultsCollapsed(false);
       setSheetState(window.innerWidth <= 768 ? "peek" : "half");
     } catch (err) {
-      setError((err as Error).message);
+      if ((err as Error).name !== "AbortError") {
+        setError((err as Error).message);
+      }
     } finally {
-      setLoading(false);
-      setProgressStep(null);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setLoading(false);
+        setProgressStep(null);
+      }
     }
   };
 
@@ -251,6 +267,19 @@ export function App() {
           onTogglePlay={() => setIsPlaying((p) => !p)}
         />
       </div>
+
+      <PlanLoader
+        loading={loading}
+        progressStep={progressStep}
+        error={error}
+        plan={plan}
+        origin={origin}
+        destination={destination}
+        intervalMiles={intervalMiles}
+        distanceUnit={distanceUnit}
+        onCancel={handleCancelPlan}
+        onRetry={() => handleSubmit()}
+      />
 
       <div className="floating-left">
         <section className="search-card" aria-label="Trip planner">
