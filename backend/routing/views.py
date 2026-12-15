@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import queue
 import threading
 from typing import Any, Iterator
@@ -26,10 +27,14 @@ class HealthView(APIView):
 class GeocodeView(APIView):
     """Place autocomplete endpoint."""
 
+    throttle_scope = "geocode"
+
     def get(self, request: Request) -> Response:
         q = str(request.query_params.get("q", "")).strip()
         if len(q) < 2:
             return Response({"suggestions": []})
+        if len(q) > 120:
+            return Response({"error": "Query must be 120 characters or fewer."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             suggestions = PhotonGeocodingClient().suggest(q, limit=5)
@@ -60,7 +65,11 @@ def _parse_point(data: Any, field_name: str) -> tuple[float, float, str]:
         lon = float(data["lon"])
     except (KeyError, TypeError, ValueError) as exc:
         raise PlanValidationError(f"{field_name} must include numeric lat and lon.") from exc
-    label = str(data.get("label") or f"{lat:.4f}, {lon:.4f}")
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        raise PlanValidationError(f"{field_name} coordinates must be finite numbers.")
+    if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lon <= 180.0):
+        raise PlanValidationError(f"{field_name} coordinates are out of valid geographic range.")
+    label = str(data.get("label") or f"{lat:.4f}, {lon:.4f}")[:200]
     return lat, lon, label
 
 
@@ -89,6 +98,8 @@ def _build_plan_request(body: Any) -> TripPlanRequest:
 
 class PlanView(APIView):
     """Trip planning endpoint returning routes, checkpoints, recommendation, and 49h heatmap."""
+
+    throttle_scope = "plan"
 
     def post(self, request: Request) -> Response | StreamingHttpResponse:
         try:

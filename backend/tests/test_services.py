@@ -180,3 +180,21 @@ class TestPlanServiceAndEndpoints:
 
         bad_plan = client.post("/api/plan", {"load_lb": 99999}, format="json")
         assert bad_plan.status_code == 400
+
+    def test_rejects_out_of_range_coordinates_and_long_geocode_query(self) -> None:
+        client = APIClient()
+        bad_coords = client.post(
+            "/api/plan",
+            {
+                "origin": {"lat": 120.0, "lon": -87.6, "label": "Invalid"},
+                "destination": {"lat": 39.7, "lon": -104.9, "label": "Denver"},
+                "departure_time": "2026-12-11T08:00",
+                "load_lb": 20000,
+                "interval_miles": 25,
+            },
+            format="json",
+        )
+        assert bad_coords.status_code == 400
+
+        long_q = client.get("/api/geocode", {"q": "a" * 121})
+        assert long_q.status_code == 400
